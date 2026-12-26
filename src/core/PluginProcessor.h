@@ -50,6 +50,10 @@ public:
     float getAppliedMatchDb() const { return appliedMatchDbAtomic.load(); }
     float getPlayheadProgress() const { return playheadProgressAtomic.load(); }
     void seekToNormalizedPosition (float normPos) { seekRequestAtomic.store (juce::jlimit (0.0f, 1.0f, normPos)); }
+    void setLoopRegion (float startNorm, float endNorm);
+    void clearLoopRegion();
+    float getLoopStartNorm() const { return loopStartNormAtomic.load(); }
+    float getLoopEndNorm() const   { return loopEndNormAtomic.load(); }
     int getTrackVersion() const { return trackVersionAtomic.load(); }
     std::vector<float> getWaveformPeaks() const;
     double getTrackDurationSeconds() const;
@@ -80,6 +84,8 @@ private:
     std::atomic<float> playheadProgressAtomic { 0.0f };
     std::atomic<float> seekRequestAtomic { -1.0f };
     std::atomic<int> trackVersionAtomic { 0 };
+    std::atomic<float> loopStartNormAtomic { 0.0f };
+    std::atomic<float> loopEndNormAtomic { 0.0f }; // 0.0 == no loop active
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

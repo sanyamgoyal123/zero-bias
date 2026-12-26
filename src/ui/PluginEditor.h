@@ -20,12 +20,13 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
     void openFileChooser();
     void updateLabels();
-    void scrubAtMouseX (int mouseX);
+    float xToNorm (int mouseX) const;
 
     juce::Rectangle<int> getWaveformBounds() const { return { 24, 58, getWidth() - 48, 112 }; }
 
@@ -46,6 +47,7 @@ private:
 
     int lastTrackVersion = -1;
     bool isDraggingFile = false;
+    int dragStartX = 0;
     std::vector<float> cachedPeaks;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessorEditor)

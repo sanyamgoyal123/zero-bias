@@ -78,7 +78,15 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     const float seekReq = seekRequestAtomic.exchange (-1.0f);
     if (seekReq >= 0.0f && hasRef && refBuf->getNumSamples() > 0)
-        refPlayhead = static_cast<int> (seekReq * static_cast<float> (refBuf->getNumSamples() - 1));
+    {
+        const float ls = loopStartNormAtomic.load();
+        const float le = loopEndNormAtomic.load();
+        float targetNorm = seekReq;
+        if (le > ls + 0.005f && (seekReq < ls || seekReq >= le))
+            targetNorm = ls;
+
+        refPlayhead = static_cast<int> (targetNorm * static_cast<float> (refBuf->getNumSamples() - 1));
+    }
 
     // Free mode: play only while on B and not manually paused.
     // Sync mode: follow FL Studio's Play/Stop transport.
@@ -90,7 +98,26 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             if (auto pos = ph->getPosition())
                 shouldPlayRef = pos->getIsPlaying();
     }
-    abSwitcher.process (buffer, refBuf, refPlayhead, shouldPlayRef, listenToB, refGainLinear);
+    
+    int loopStartSample = 0;
+    int loopEndSample = -1;
+    if (hasRef && refBuf->getNumSamples() > 0)
+    {
+        const float ls = loopStartNormAtomic.load();
+        const float le = loopEndNormAtomic.load();
+        if (le > ls + 0.005f)
+        {
+            loopStartSample = static_cast<int> (ls * static_cast<float> (refBuf->getNumSamples() - 1));
+            loopEndSample   = static_cast<int> (le * static_cast<float> (refBuf->getNumSamples()));
+
+            // Always keep playhead inside active loop (even when paused)
+            if (refPlayhead < loopStartSample || refPlayhead >= loopEndSample)
+                refPlayhead = loopStartSample;
+        }
+    }
+
+    abSwitcher.process (buffer, refBuf, refPlayhead, shouldPlayRef, listenToB, refGainLinear,
+                        loopStartSample, loopEndSample);
 
     // Publish playhead position (0.0 to 1.0) for the UI
     if (hasRef && refBuf->getNumSamples() > 0)
@@ -110,6 +137,7 @@ void ZeroBiasAudioProcessor::loadReferenceFile (const juce::File& file) {
         retiredTracks.push_back (currentTrack);
     currentTrack = std::move (loaded);
     refPlayhead = 0;
+    clearLoopRegion();
     trackVersionAtomic.fetch_add (1);
 }
 
@@ -123,6 +151,7 @@ void ZeroBiasAudioProcessor::clearReferenceFile() {
         lastValidMatchDb = 0.0f;
     }
 
+    clearLoopRegion();
     refPlaying.store (false);
     playheadProgressAtomic.store (0.0f);
     appliedMatchDbAtomic.store (0.0f);
@@ -132,6 +161,23 @@ void ZeroBiasAudioProcessor::clearReferenceFile() {
         p->setValueNotifyingHost (0.0f);
 
     trackVersionAtomic.fetch_add (1);
+}
+
+void ZeroBiasAudioProcessor::setLoopRegion (float startNorm, float endNorm) {
+    const float s = juce::jlimit (0.0f, 1.0f, std::min (startNorm, endNorm));
+    const float e = juce::jlimit (0.0f, 1.0f, std::max (startNorm, endNorm));
+    if (e - s < 0.01f)
+    {
+        clearLoopRegion();
+        return;
+    }
+    loopStartNormAtomic.store (s);
+    loopEndNormAtomic.store (e);
+}
+
+void ZeroBiasAudioProcessor::clearLoopRegion() {
+    loopStartNormAtomic.store (0.0f);
+    loopEndNormAtomic.store (0.0f);
 }
 
 juce::String ZeroBiasAudioProcessor::getLoadedFileName() const {
@@ -156,6 +202,9 @@ double ZeroBiasAudioProcessor::getTrackDurationSeconds() const {
 
 void ZeroBiasAudioProcessor::getStateInformation (juce::MemoryBlock& destData) {
     auto state = apvts.copyState();
+    state.setProperty ("schemaVersion", 1, nullptr);
+    state.setProperty ("loopStart", loopStartNormAtomic.load(), nullptr);
+    state.setProperty ("loopEnd",   loopEndNormAtomic.load(), nullptr);
     {
         const juce::SpinLock::ScopedLockType lock (trackLock);
         if (currentTrack != nullptr)
@@ -179,6 +228,11 @@ void ZeroBiasAudioProcessor::setStateInformation (const void* data, int sizeInBy
             if (f.existsAsFile())
                 loadReferenceFile (f);
         }
+
+        const float ls = static_cast<float> (tree.getProperty ("loopStart", 0.0));
+        const float le = static_cast<float> (tree.getProperty ("loopEnd", 0.0));
+        if (le > ls)
+            setLoopRegion (ls, le);
     }
 }
 

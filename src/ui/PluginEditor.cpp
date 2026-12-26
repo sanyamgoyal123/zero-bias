@@ -162,6 +162,23 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g) {
             g.fillRect (x, midY - h, juce::jmax (1.0f, barW - 0.6f), h * 2.0f);
         }
 
+        // Loop Region Highlight (if active)
+        const float loopS = audioProcessor.getLoopStartNorm();
+        const float loopE = audioProcessor.getLoopEndNorm();
+        if (loopE > loopS + 0.005f)
+        {
+            const float lx1 = static_cast<float> (waveArea.getX()) + loopS * static_cast<float> (waveArea.getWidth());
+            const float lx2 = static_cast<float> (waveArea.getX()) + loopE * static_cast<float> (waveArea.getWidth());
+            auto loopRect = juce::Rectangle<float> (lx1, static_cast<float> (waveArea.getY()),
+                                                    lx2 - lx1, static_cast<float> (waveArea.getHeight()));
+
+            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.16f));
+            g.fillRect (loopRect);
+            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.85f));
+            g.drawLine (lx1, loopRect.getY(), lx1, loopRect.getBottom(), 1.8f);
+            g.drawLine (lx2, loopRect.getY(), lx2, loopRect.getBottom(), 1.8f);
+        }
+
         // Glowing White Playhead
         const float playheadX = static_cast<float> (waveArea.getX()) + progress * static_cast<float> (waveArea.getWidth());
         g.setColour (juce::Colour (0xfff43f5e).withAlpha (0.35f));
@@ -285,22 +302,6 @@ void ZeroBiasAudioProcessorEditor::openFileChooser()
     });
 }
 
-void ZeroBiasAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
-{
-    if (getWaveformBounds().contains (e.getPosition()))
-        scrubAtMouseX (e.x);
-}
-
-void ZeroBiasAudioProcessorEditor::scrubAtMouseX (int mouseX)
-{
-    if (! audioProcessor.hasReferenceLoaded())
-        return;
-
-    auto waveArea = getWaveformBounds().withTrimmedTop (26).reduced (10, 8);
-    const float norm = static_cast<float> (mouseX - waveArea.getX()) / static_cast<float> (waveArea.getWidth());
-    audioProcessor.seekToNormalizedPosition (norm);
-}
-
 void ZeroBiasAudioProcessorEditor::resized()
 {
     auto dropArea = getWaveformBounds();
@@ -349,13 +350,41 @@ void ZeroBiasAudioProcessorEditor::updateLabels()
     resized();
 }
 
+float ZeroBiasAudioProcessorEditor::xToNorm (int mouseX) const
+{
+    auto waveArea = getWaveformBounds().withTrimmedTop (26).reduced (10, 8);
+    return juce::jlimit (0.0f, 1.0f,
+        static_cast<float> (mouseX - waveArea.getX()) / static_cast<float> (waveArea.getWidth()));
+}
+
 void ZeroBiasAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (getWaveformBounds().contains (e.getPosition()))
+    if (! getWaveformBounds().contains (e.getPosition()))
+        return;
+
+    if (! audioProcessor.hasReferenceLoaded())
     {
-        if (! audioProcessor.hasReferenceLoaded())
-            openFileChooser();
-        else
-            scrubAtMouseX (e.x);
+        openFileChooser();
+        return;
     }
+
+    dragStartX = e.x;
+    audioProcessor.seekToNormalizedPosition (xToNorm (e.x));
+}
+
+void ZeroBiasAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! audioProcessor.hasReferenceLoaded() || ! getWaveformBounds().contains (e.getPosition()))
+        return;
+
+    if (std::abs (e.x - dragStartX) > 8)
+        audioProcessor.setLoopRegion (xToNorm (dragStartX), xToNorm (e.x));
+    else
+        audioProcessor.seekToNormalizedPosition (xToNorm (e.x));
+}
+
+void ZeroBiasAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (getWaveformBounds().contains (e.getPosition()))
+        audioProcessor.clearLoopRegion();
 }

@@ -9,7 +9,9 @@ public:
                   int& refPlayhead,
                   bool isRefPlaying,
                   bool listenToB,
-                  float refTargetGainLinear);
+                  float refTargetGainLinear,
+                  int loopStart = 0,
+                  int loopEnd = -1);
 
 private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> crossfade;

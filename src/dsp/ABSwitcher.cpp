@@ -14,7 +14,9 @@ void ABSwitcher::process (juce::AudioBuffer<float>& dawBuffer,
                           int& refPlayhead,
                           bool isRefPlaying,
                           bool listenToB,
-                          float refTargetGainLinear)
+                          float refTargetGainLinear,
+                          int loopStart,
+                          int loopEnd)
 {
     const int numSamples  = dawBuffer.getNumSamples();
     const int numChannels = dawBuffer.getNumChannels();
@@ -25,6 +27,8 @@ void ABSwitcher::process (juce::AudioBuffer<float>& dawBuffer,
 
     const int refLen      = hasRef ? refBuffer->getNumSamples() : 0;
     const int refChannels = hasRef ? refBuffer->getNumChannels() : 0;
+    const int effStart    = (hasRef && loopEnd > loopStart) ? juce::jlimit (0, refLen - 1, loopStart) : 0;
+    const int effEnd      = (hasRef && loopEnd > loopStart) ? juce::jlimit (effStart + 1, refLen, loopEnd) : refLen;
 
     for (int s = 0; s < numSamples; ++s)
     {
@@ -39,9 +43,9 @@ void ABSwitcher::process (juce::AudioBuffer<float>& dawBuffer,
 
             if (hasRef && isRefPlaying)
             {
-                if (refPlayhead >= refLen)
-                    refPlayhead = 0;
-                
+                if (refPlayhead < effStart || refPlayhead >= effEnd)
+                    refPlayhead = effStart;
+
                 const int srcCh = (ch < refChannels) ? ch : 0;
                 refSample = refBuffer->getSample (srcCh, refPlayhead) * gainB;
             }
@@ -51,8 +55,8 @@ void ABSwitcher::process (juce::AudioBuffer<float>& dawBuffer,
 
         if (hasRef && isRefPlaying)
         {
-            if (++refPlayhead >= refLen)
-                refPlayhead = 0;
+            if (++refPlayhead >= effEnd)
+                refPlayhead = effStart;
         }
     }
 }
