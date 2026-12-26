@@ -54,3 +54,27 @@ target_link_libraries(ZeroBias
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+include(FetchContent)
+FetchContent_Declare(
+    Catch2
+    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+    GIT_TAG        v3.7.1
+)
+FetchContent_MakeAvailable(Catch2)
+
+add_executable(ZeroBiasTests
+    tests/DspTests.cpp
+    src/dsp/ABSwitcher.cpp
+    src/dsp/LufsMeter.cpp
+)
+
+target_include_directories(ZeroBiasTests PRIVATE src)
+target_link_libraries(ZeroBiasTests PRIVATE
+    Catch2::Catch2WithMain
+    juce::juce_audio_basics
+    juce::juce_dsp
+)
+target_compile_definitions(ZeroBiasTests PRIVATE
+    JUCE_STANDALONE_APPLICATION=0
+)
