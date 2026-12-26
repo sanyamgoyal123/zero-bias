@@ -1,5 +1,11 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "dsp/ABSwitcher.h"
+#include "analysis/ReferenceLoader.h"
+#include "dsp/LufsMeter.h"
+#include <atomic>
+#include <memory>
+#include <vector>
 
 class ZeroBiasAudioProcessor : public juce::AudioProcessor {
 public:
@@ -19,7 +25,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return std::numeric_limits<double>::infinity(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -30,6 +36,50 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // Called from UI thread
+    void loadReferenceFile (const juce::File& file);
+    void clearReferenceFile();
+    juce::String getLoadedFileName() const;
+    void setRefPlaying (bool shouldPlay) { refPlaying.store (shouldPlay); }
+    bool isRefPlaying() const { return refPlaying.load(); }
+    bool hasReferenceLoaded() const;
+    void resetRefPlayhead() { resetRequested.store (true); }
+
+    float getMixLufs() const { return mixLufsAtomic.load(); }
+    float getRefLufs() const { return refLufsAtomic.load(); }
+    float getAppliedMatchDb() const { return appliedMatchDbAtomic.load(); }
+    float getPlayheadProgress() const { return playheadProgressAtomic.load(); }
+    void seekToNormalizedPosition (float normPos) { seekRequestAtomic.store (juce::jlimit (0.0f, 1.0f, normPos)); }
+    int getTrackVersion() const { return trackVersionAtomic.load(); }
+    std::vector<float> getWaveformPeaks() const;
+    double getTrackDurationSeconds() const;
+
+    juce::AudioProcessorValueTreeState apvts;
+
 private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+    ABSwitcher abSwitcher;
+    ReferenceLoader referenceLoader;
+
+    // Safe handoff between UI thread and Audio thread
+    mutable juce::SpinLock trackLock;
+    std::shared_ptr<ReferenceTrackData> currentTrack;
+    std::vector<std::shared_ptr<ReferenceTrackData>> retiredTracks;
+
+    int refPlayhead = 0;
+    double currentSampleRate = 44100.0;
+    std::atomic<bool> refPlaying { false };
+    std::atomic<bool> resetRequested { false };
+
+    LufsMeter mixLufsMeter;
+    std::atomic<float> mixLufsAtomic { -70.0f };
+    std::atomic<float> refLufsAtomic { -70.0f };
+    std::atomic<float> appliedMatchDbAtomic { 0.0f };
+    float lastValidMatchDb = 0.0f;
+    std::atomic<float> playheadProgressAtomic { 0.0f };
+    std::atomic<float> seekRequestAtomic { -1.0f };
+    std::atomic<int> trackVersionAtomic { 0 };
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

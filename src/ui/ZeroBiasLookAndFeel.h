@@ -1,0 +1,176 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+class ZeroBiasLookAndFeel : public juce::LookAndFeel_V4 {
+public:
+    ZeroBiasLookAndFeel()
+    {
+        setColour (juce::ResizableWindow::backgroundColourId, juce::Colour (0xff0e1016));
+    }
+
+    // Sleek Pill Toggle Switches (Auto Match & Sync to DAW)
+    void drawToggleButton (juce::Graphics& g,
+                           juce::ToggleButton& button,
+                           bool shouldDrawButtonAsHighlighted,
+                           bool) override
+    {
+        const auto bounds = button.getLocalBounds().toFloat();
+        const bool isOn   = button.getToggleState();
+        const auto accent = button.findColour (juce::ToggleButton::tickColourId);
+
+        const float pillW = 36.0f;
+        const float pillH = 20.0f;
+        const auto pillRect = juce::Rectangle<float> (
+            bounds.getX(), bounds.getCentreY() - pillH * 0.5f, pillW, pillH);
+
+        // Pill track
+        g.setColour (isOn ? accent.withAlpha (0.9f) : juce::Colour (0xff262b38));
+        g.fillRoundedRectangle (pillRect, pillH * 0.5f);
+
+        // Subtle border
+        g.setColour (shouldDrawButtonAsHighlighted ? juce::Colours::white.withAlpha (0.35f)
+                                                   : juce::Colours::white.withAlpha (0.12f));
+        g.drawRoundedRectangle (pillRect, pillH * 0.5f, 1.0f);
+
+        // White thumb
+        const float thumbSize = 14.0f;
+        const float thumbX = isOn ? (pillRect.getRight() - thumbSize - 3.0f)
+                                  : (pillRect.getX() + 3.0f);
+        const auto thumbRect = juce::Rectangle<float> (
+            thumbX, pillRect.getCentreY() - thumbSize * 0.5f, thumbSize, thumbSize);
+
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (thumbRect);
+
+        // Label text
+        g.setColour (isOn ? juce::Colours::white : juce::Colour (0xff9aa3b2));
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawFittedText (button.getButtonText(),
+                          bounds.withTrimmedLeft (pillW + 10.0f).toNearestInt(),
+                          juce::Justification::centredLeft, 1);
+    }
+
+    // Custom Segmented A|B Switch & Machined "Load Track" Button
+    void drawButtonBackground (juce::Graphics& g,
+                               juce::Button& button,
+                               const juce::Colour&,
+                               bool isHighlighted,
+                               bool isDown) override
+    {
+        const auto bounds = button.getLocalBounds().toFloat();
+        const bool enabled = button.isEnabled();
+
+        if (button.getComponentID() == "ab_switch")
+        {
+            const bool isB = button.getToggleState();
+
+            // Outer recessed housing
+            g.setColour (juce::Colour (0xff0b0d12));
+            g.fillRoundedRectangle (bounds, 10.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.drawRoundedRectangle (bounds.reduced (0.5f), 10.0f, 1.0f);
+
+            auto inner = bounds.reduced (4.0f);
+            auto leftHalf  = inner.removeFromLeft (inner.getWidth() * 0.5f).reduced (2.0f);
+            auto rightHalf = inner.reduced (2.0f);
+
+            const auto activeRect = isB ? rightHalf : leftHalf;
+            const auto topCol     = isB ? juce::Colour (0xfff43f5e) : juce::Colour (0xff3b82f6);
+            const auto botCol     = isB ? juce::Colour (0xffbe123c) : juce::Colour (0xff1d4ed8);
+
+            if (enabled)
+            {
+                // Soft glow behind active side
+                g.setColour (topCol.withAlpha (isHighlighted ? 0.28f : 0.18f));
+                g.fillRoundedRectangle (activeRect.expanded (2.0f), 8.0f);
+
+                // Active pill gradient
+                juce::ColourGradient grad (topCol.brighter (isDown ? -0.1f : 0.05f),
+                                           activeRect.getTopLeft(),
+                                           botCol,
+                                           activeRect.getBottomLeft(), false);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (activeRect, 7.0f);
+
+                // 1px machined top-edge highlight
+                g.setColour (juce::Colours::white.withAlpha (0.30f));
+                g.drawLine (activeRect.getX() + 8.0f, activeRect.getY() + 1.0f,
+                            activeRect.getRight() - 8.0f, activeRect.getY() + 1.0f, 1.0f);
+            }
+
+            // Draw both A and B labels directly
+            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+
+            g.setColour ((! isB && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
+            g.drawFittedText ("A   MY MIX", leftHalf.toNearestInt(), juce::Justification::centred, 1);
+
+            g.setColour ((isB && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
+            g.drawFittedText ("B   REFERENCE", rightHalf.toNearestInt(), juce::Justification::centred, 1);
+            return;
+        }
+
+        if (button.getComponentID() == "remove_btn" || button.getComponentID() == "play_pause_btn")
+        {
+            if (isHighlighted || isDown)
+            {
+                g.setColour (juce::Colours::white.withAlpha (isDown ? 0.16f : 0.09f));
+                g.fillRoundedRectangle (bounds, 4.0f);
+            }
+
+            const auto c = bounds.getCentre();
+            if (button.getComponentID() == "remove_btn")
+            {
+                g.setColour (isHighlighted ? juce::Colour (0xfff43f5e) : juce::Colour (0xff7c8598));
+                const float r = 4.0f;
+                g.drawLine (c.x - r, c.y - r, c.x + r, c.y + r, 1.6f);
+                g.drawLine (c.x + r, c.y - r, c.x - r, c.y + r, 1.6f);
+            }
+            else
+            {
+                const bool isPlaying = button.getToggleState();
+                g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xff9aa3b2));
+                if (isPlaying) // Pause bars ||
+                {
+                    g.fillRect (c.x - 3.5f, c.y - 4.5f, 2.5f, 9.0f);
+                    g.fillRect (c.x + 1.0f, c.y - 4.5f, 2.5f, 9.0f);
+                }
+                else // Play triangle |>
+                {
+                    juce::Path tri;
+                    tri.addTriangle (c.x - 3.0f, c.y - 4.5f,
+                                     c.x - 3.0f, c.y + 4.5f,
+                                     c.x + 4.5f, c.y);
+                    g.fillPath (tri);
+                }
+            }
+            return;
+        }
+
+        // Standard machined button ("Load Track")
+        auto bg = juce::Colour (0xff1c212d);
+        if (isDown)        bg = juce::Colour (0xff2a3142);
+        else if (isHighlighted) bg = juce::Colour (0xff242a38);
+
+        g.setColour (bg);
+        g.fillRoundedRectangle (bounds, 6.0f);
+
+        g.setColour (juce::Colours::white.withAlpha (isHighlighted ? 0.28f : 0.12f));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+    }
+
+    void drawButtonText (juce::Graphics& g,
+                         juce::TextButton& button,
+                         bool isHighlighted,
+                         bool) override
+    {
+        if (button.getComponentID() == "ab_switch"
+            || button.getComponentID() == "remove_btn"
+            || button.getComponentID() == "play_pause_btn")
+            return;
+
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xffd1d5db));
+        g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
+                          juce::Justification::centred, 1);
+    }
+};

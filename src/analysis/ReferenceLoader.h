@@ -1,0 +1,26 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <memory>
+#include <vector>
+
+struct ReferenceTrackData
+{
+    juce::AudioBuffer<float> buffer;
+    juce::String fileName;
+    juce::String filePath;
+    double sampleRate = 44100.0;
+    float integratedLufs = -14.0f;
+    std::vector<float> waveformPeaks; // 400 bars for UI drawing
+};
+
+class ReferenceLoader {
+public:
+    ReferenceLoader();
+
+    // Loads & resamples an audio file into memory (call off the audio thread)
+    std::shared_ptr<ReferenceTrackData> loadFile (const juce::File& file,
+                                                  double targetSampleRate);
+
+private:
+    juce::AudioFormatManager formatManager;
+};
