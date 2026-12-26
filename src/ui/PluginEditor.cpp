@@ -16,22 +16,62 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
     setLookAndFeel (&customLookAndFeel);
-    setSize (560, 392);
 
-    // Segmented A/B Switch
+    addSlotButton.setComponentID ("add_slot_btn");
+    addSlotButton.setTooltip ("Add Reference Track Slot (Max 4)");
+    addSlotButton.onClick = [this]
+    {
+        audioProcessor.addSlot();
+        updateWindowSize();
+        updateLabels();
+    };
+    addAndMakeVisible (addSlotButton);
+
+    for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
+    {
+        auto& pp = playPauseButtons[static_cast<size_t> (i)];
+        pp.setComponentID ("play_pause_btn");
+        pp.setTooltip ("Play / Pause Reference");
+        pp.onClick = [this, i]
+        {
+            audioProcessor.selectSlot (i);
+            audioProcessor.setRefPlaying (! audioProcessor.isRefPlaying());
+            updateLabels();
+        };
+        addAndMakeVisible (pp);
+
+        auto& rm = removeButtons[static_cast<size_t> (i)];
+        rm.setComponentID ("remove_btn");
+        rm.onClick = [this, i]
+        {
+            if (audioProcessor.isSlotLoaded (i))
+                audioProcessor.clearReferenceFile (i);
+            else if (audioProcessor.getVisibleSlots() > 1)
+                audioProcessor.removeSlot (i);
+
+            updateWindowSize();
+            updateLabels();
+        };
+        addAndMakeVisible (rm);
+
+        auto& lbl = fileLabels[static_cast<size_t> (i)];
+        lbl.setColour (juce::Label::textColourId, juce::Colour (0xffb0b8c8));
+        lbl.setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (lbl);
+    }
+
     abButton.setComponentID ("ab_switch");
     abButton.setClickingTogglesState (true);
-    abButton.onClick = [this] {
+    abButton.onClick = [this]
+    {
         if (abButton.getToggleState())
             audioProcessor.setRefPlaying (true);
         updateLabels();
     };
     addAndMakeVisible (abButton);
-
     abAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         audioProcessor.apvts, "listen_b", abButton);
 
-    // Pill Toggles
     autoMatchToggle.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff22c55e));
     addAndMakeVisible (autoMatchToggle);
     autoMatchAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
@@ -40,40 +80,42 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
     dawSyncToggle.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff38bdf8));
     dawSyncToggle.onClick = [this] { updateLabels(); };
     addAndMakeVisible (dawSyncToggle);
-
     dawSyncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         audioProcessor.apvts, "daw_sync", dawSyncToggle);
 
-    playPauseButton.setComponentID ("play_pause_btn");
-    playPauseButton.setTooltip ("Play / Pause Reference");
-    playPauseButton.onClick = [this]
-    {
-        audioProcessor.setRefPlaying (! audioProcessor.isRefPlaying());
-        updateLabels();
-    };
-    addAndMakeVisible (playPauseButton);
-
-    removeButton.setComponentID ("remove_btn");
-    removeButton.setTooltip ("Remove Reference Track");
-    removeButton.onClick = [this]
-    {
-        audioProcessor.clearReferenceFile();
-        updateLabels();
-    };
-    addAndMakeVisible (removeButton);
-
-    // File Status Label
-    fileLabel.setColour (juce::Label::textColourId, juce::Colour (0xffb0b8c8));
-    fileLabel.setInterceptsMouseClicks (false, false);
-    addAndMakeVisible (fileLabel);
-
+    updateWindowSize();
     updateLabels();
-    startTimerHz (30); // Smooth 30 FPS playhead & meters
+    startTimerHz (30);
 }
 
 ZeroBiasAudioProcessorEditor::~ZeroBiasAudioProcessorEditor()
 {
     setLookAndFeel (nullptr);
+}
+
+void ZeroBiasAudioProcessorEditor::updateWindowSize()
+{
+    const int vis = audioProcessor.getVisibleSlots();
+    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
+    const int desiredHeight = cardsBottom + 220;
+
+    if (getWidth() != kWidth || getHeight() != desiredHeight)
+        setSize (kWidth, desiredHeight);
+}
+
+juce::Rectangle<int> ZeroBiasAudioProcessorEditor::getSlotBounds (int slotIndex) const
+{
+    const int y = kCardsTopY + slotIndex * (kCardHeight + kCardGap);
+    return { 24, y, getWidth() - 48, kCardHeight };
+}
+
+int ZeroBiasAudioProcessorEditor::getSlotIndexAt (juce::Point<int> pt) const
+{
+    const int vis = audioProcessor.getVisibleSlots();
+    for (int i = 0; i < vis; ++i)
+        if (getSlotBounds (i).contains (pt))
+            return i;
+    return -1;
 }
 
 void ZeroBiasAudioProcessorEditor::timerCallback()
@@ -82,13 +124,17 @@ void ZeroBiasAudioProcessorEditor::timerCallback()
     if (ver != lastTrackVersion)
     {
         lastTrackVersion = ver;
-        cachedPeaks = audioProcessor.getWaveformPeaks();
+        for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
+            cachedPeaks[static_cast<size_t> (i)] = audioProcessor.getWaveformPeaks (i);
+
+        updateWindowSize();
         updateLabels();
     }
     repaint();
 }
 
-void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g) {
+void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g)
+{
     // 1. Subtle radial studio background
     juce::ColourGradient bgGrad (juce::Colour (0xff171b26),
                                  static_cast<float> (getWidth()) * 0.5f, 0.0f,
@@ -111,86 +157,115 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g) {
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawFittedText ("v1.0", badge.toNearestInt(), juce::Justification::centred, 1);
 
-    // 3. Waveform Card
-    auto dropArea = getWaveformBounds();
-    g.setColour (juce::Colour (0xff11141d));
-    g.fillRoundedRectangle (dropArea.toFloat(), 10.0f);
+    // 3. Stacked Waveform Cards (1..4)
+    const int vis = audioProcessor.getVisibleSlots();
+    const int activeSlot = audioProcessor.getActiveSlot();
 
-    // Top-edge highlight + drag-over glow
-    g.setColour (isDraggingFile ? juce::Colour (0xff38bdf8) : juce::Colours::white.withAlpha (0.08f));
-    g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, isDraggingFile ? 2.0f : 1.0f);
-
-    if (! cachedPeaks.empty())
+    for (int s = 0; s < vis; ++s)
     {
-        const float progress = audioProcessor.getPlayheadProgress();
-        const double totalSec = audioProcessor.getTrackDurationSeconds();
+        auto dropArea = getSlotBounds (s);
+        const bool isActive  = (s == activeSlot);
+        const bool isLoaded  = ! cachedPeaks[static_cast<size_t> (s)].empty();
+        const bool isHovered = (s == hoveredDropSlot);
 
-        // Live timestamp top-right of waveform card (shifted left of icons)
-        g.setColour (juce::Colour (0xff7c8598));
-        g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::plain));
-        const juce::String timeStr = formatTime (progress * totalSec) + " / " + formatTime (totalSec);
-        const int rightPad = playPauseButton.isVisible() ? 52 : 28;
-        g.drawFittedText (timeStr,
-                          dropArea.reduced (12, 6).withTrimmedRight (rightPad).removeFromTop (18),
-                          juce::Justification::centredRight, 1);
+        g.setColour (juce::Colour (0xff11141d));
+        g.fillRoundedRectangle (dropArea.toFloat(), 10.0f);
 
-        auto waveArea = dropArea.withTrimmedTop (26).reduced (10, 8);
-        const float barW = static_cast<float> (waveArea.getWidth()) / static_cast<float> (cachedPeaks.size());
-        const float midY = static_cast<float> (waveArea.getCentreY());
-        const float maxH = static_cast<float> (waveArea.getHeight()) * 0.46f;
-
-        // Subtle center axis line
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
-        g.drawHorizontalLine (static_cast<int> (midY),
-                              static_cast<float> (waveArea.getX()),
-                              static_cast<float> (waveArea.getRight()));
-
-        juce::ColourGradient activeGrad (juce::Colour (0xfffb7185), 0.0f, midY - maxH,
-                                         juce::Colour (0xffe11d48), 0.0f, midY + maxH, false);
-
-        for (size_t i = 0; i < cachedPeaks.size(); ++i)
+        // Bright glossy border on active loaded track (or drag hover)
+        if (isHovered || (isActive && isLoaded))
         {
-            const float normX = static_cast<float> (i) / static_cast<float> (cachedPeaks.size());
-            const float x = static_cast<float> (waveArea.getX()) + static_cast<float> (i) * barW;
-            const float h = juce::jmax (1.5f, cachedPeaks[i] * maxH);
+            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.20f));
+            g.drawRoundedRectangle (dropArea.toFloat().expanded (1.5f), 11.5f, 3.0f);
 
-            if (normX <= progress)
-                g.setGradientFill (activeGrad);
-            else
-                g.setColour (juce::Colour (0xff2e3546));
+            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.95f));
+            g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.8f);
 
-            g.fillRect (x, midY - h, juce::jmax (1.0f, barW - 0.6f), h * 2.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.drawLine (static_cast<float> (dropArea.getX() + 14),
+                        static_cast<float> (dropArea.getY()) + 1.0f,
+                        static_cast<float> (dropArea.getRight() - 14),
+                        static_cast<float> (dropArea.getY()) + 1.0f, 1.0f);
+        }
+        else
+        {
+            g.setColour (juce::Colours::white.withAlpha (isActive ? 0.16f : 0.07f));
+            g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.0f);
         }
 
-        // Loop Region Highlight (if active)
-        const float loopS = audioProcessor.getLoopStartNorm();
-        const float loopE = audioProcessor.getLoopEndNorm();
-        if (loopE > loopS + 0.005f)
+        if (isLoaded)
         {
-            const float lx1 = static_cast<float> (waveArea.getX()) + loopS * static_cast<float> (waveArea.getWidth());
-            const float lx2 = static_cast<float> (waveArea.getX()) + loopE * static_cast<float> (waveArea.getWidth());
-            auto loopRect = juce::Rectangle<float> (lx1, static_cast<float> (waveArea.getY()),
-                                                    lx2 - lx1, static_cast<float> (waveArea.getHeight()));
+            const auto& peaks = cachedPeaks[static_cast<size_t> (s)];
+            const float progress = audioProcessor.getPlayheadProgress (s);
+            const double totalSec = audioProcessor.getTrackDurationSeconds (s);
 
-            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.16f));
-            g.fillRect (loopRect);
-            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.85f));
-            g.drawLine (lx1, loopRect.getY(), lx1, loopRect.getBottom(), 1.8f);
-            g.drawLine (lx2, loopRect.getY(), lx2, loopRect.getBottom(), 1.8f);
+            g.setColour (juce::Colour (0xff7c8598));
+            g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::plain));
+            const juce::String timeStr = formatTime (progress * totalSec) + " / " + formatTime (totalSec);
+            const int rightPad = playPauseButtons[static_cast<size_t> (s)].isVisible() ? 52 : 28;
+            g.drawFittedText (timeStr,
+                              dropArea.reduced (12, 5).withTrimmedRight (rightPad).removeFromTop (18),
+                              juce::Justification::centredRight, 1);
+
+            auto waveArea = dropArea.withTrimmedTop (24).reduced (10, 6);
+            const float barW = static_cast<float> (waveArea.getWidth()) / static_cast<float> (peaks.size());
+            const float midY = static_cast<float> (waveArea.getCentreY());
+            const float maxH = static_cast<float> (waveArea.getHeight()) * 0.46f;
+
+            g.setColour (juce::Colours::white.withAlpha (0.05f));
+            g.drawHorizontalLine (static_cast<int> (midY),
+                                  static_cast<float> (waveArea.getX()),
+                                  static_cast<float> (waveArea.getRight()));
+
+            juce::ColourGradient activeGrad (juce::Colour (isActive ? 0xfffb7185 : 0xff64748b), 0.0f, midY - maxH,
+                                             juce::Colour (isActive ? 0xffe11d48 : 0xff475569), 0.0f, midY + maxH, false);
+
+            for (size_t i = 0; i < peaks.size(); ++i)
+            {
+                const float normX = static_cast<float> (i) / static_cast<float> (peaks.size());
+                const float x = static_cast<float> (waveArea.getX()) + static_cast<float> (i) * barW;
+                const float h = juce::jmax (1.5f, peaks[i] * maxH);
+
+                if (normX <= progress)
+                    g.setGradientFill (activeGrad);
+                else
+                    g.setColour (juce::Colour (0xff2e3546));
+
+                g.fillRect (x, midY - h, juce::jmax (1.0f, barW - 0.6f), h * 2.0f);
+            }
+
+            const float loopS = audioProcessor.getLoopStartNorm (s);
+            const float loopE = audioProcessor.getLoopEndNorm (s);
+            if (loopE > loopS + 0.005f)
+            {
+                const float lx1 = static_cast<float> (waveArea.getX()) + loopS * static_cast<float> (waveArea.getWidth());
+                const float lx2 = static_cast<float> (waveArea.getX()) + loopE * static_cast<float> (waveArea.getWidth());
+                auto loopRect = juce::Rectangle<float> (lx1, static_cast<float> (waveArea.getY()),
+                                                        lx2 - lx1, static_cast<float> (waveArea.getHeight()));
+
+                g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.16f : 0.08f));
+                g.fillRect (loopRect);
+                g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.85f : 0.40f));
+                g.drawLine (lx1, loopRect.getY(), lx1, loopRect.getBottom(), 1.8f);
+                g.drawLine (lx2, loopRect.getY(), lx2, loopRect.getBottom(), 1.8f);
+            }
+
+            const float playheadX = static_cast<float> (waveArea.getX()) + progress * static_cast<float> (waveArea.getWidth());
+            if (isActive)
+            {
+                g.setColour (juce::Colour (0xfff43f5e).withAlpha (0.35f));
+                g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
+                            playheadX, static_cast<float> (waveArea.getBottom()), 5.0f);
+            }
+            g.setColour (isActive ? juce::Colours::white : juce::Colours::white.withAlpha (0.45f));
+            g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
+                        playheadX, static_cast<float> (waveArea.getBottom()), 1.8f);
         }
-
-        // Glowing White Playhead
-        const float playheadX = static_cast<float> (waveArea.getX()) + progress * static_cast<float> (waveArea.getWidth());
-        g.setColour (juce::Colour (0xfff43f5e).withAlpha (0.35f));
-        g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
-                    playheadX, static_cast<float> (waveArea.getBottom()), 5.0f);
-        g.setColour (juce::Colours::white);
-        g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
-                    playheadX, static_cast<float> (waveArea.getBottom()), 1.8f);
     }
 
-    // 4. Live LUFS Telemetry Card
-    auto meterBox = juce::Rectangle<int> (24, 184, getWidth() - 48, 76);
+    // 4. Live LUFS Telemetry Card (dynamically placed below stacked cards)
+    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
+    auto meterBox = juce::Rectangle<int> (24, cardsBottom + 14, getWidth() - 48, 76);
+
     g.setColour (juce::Colour (0xff131722));
     g.fillRoundedRectangle (meterBox.toFloat(), 10.0f);
     g.setColour (juce::Colours::white.withAlpha (0.07f));
@@ -209,19 +284,16 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g) {
     auto col2 = meterBox.removeFromLeft (colW);
     auto col3 = meterBox;
 
-    // Vertical subtle dividers between columns
     g.setColour (juce::Colours::white.withAlpha (0.05f));
     g.drawVerticalLine (col1.getRight(), static_cast<float> (col1.getY() + 12), static_cast<float> (col1.getBottom() - 12));
     g.drawVerticalLine (col2.getRight(), static_cast<float> (col2.getY() + 12), static_cast<float> (col2.getBottom() - 12));
 
-    // Column Headers
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (juce::Colour (0xff6b7280));
     g.drawFittedText ("MY MIX (LUFS)",    col1.removeFromTop (24), juce::Justification::centredBottom, 1);
     g.drawFittedText ("REFERENCE (LUFS)", col2.removeFromTop (24), juce::Justification::centredBottom, 1);
     g.drawFittedText ("AUTO OFFSET",      col3.removeFromTop (24), juce::Justification::centredBottom, 1);
 
-    // Monospace Values (zero horizontal jitter)
     g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::bold));
 
     g.setColour (juce::Colour (0xff60a5fa));
@@ -235,7 +307,6 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g) {
                                      : (matchDb > 0.0f ? "+" : "") + juce::String (matchDb, 1) + " dB");
     g.drawFittedText (hasRef ? offsetText : "0.0 dB", col3.removeFromTop (28), juce::Justification::centred, 1);
 
-    // Slim glowing level bars under Mix & Reference
     auto drawMiniBar = [&g] (juce::Rectangle<int> area, float norm, juce::Colour col)
     {
         auto bar = area.reduced (26, 8).withHeight (4).toFloat();
@@ -262,41 +333,55 @@ bool ZeroBiasAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArr
     return false;
 }
 
-void ZeroBiasAudioProcessorEditor::fileDragEnter (const juce::StringArray&, int, int)
+void ZeroBiasAudioProcessorEditor::fileDragEnter (const juce::StringArray&, int x, int y)
 {
-    isDraggingFile = true;
+    hoveredDropSlot = getSlotIndexAt ({ x, y });
     repaint();
+}
+
+void ZeroBiasAudioProcessorEditor::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const int idx = getSlotIndexAt ({ x, y });
+    if (idx != hoveredDropSlot)
+    {
+        hoveredDropSlot = idx;
+        repaint();
+    }
 }
 
 void ZeroBiasAudioProcessorEditor::fileDragExit (const juce::StringArray&)
 {
-    isDraggingFile = false;
+    hoveredDropSlot = -1;
     repaint();
 }
 
-void ZeroBiasAudioProcessorEditor::filesDropped (const juce::StringArray& files, int, int)
+void ZeroBiasAudioProcessorEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    isDraggingFile = false;
+    hoveredDropSlot = -1;
     if (! files.isEmpty())
     {
-        audioProcessor.loadReferenceFile (juce::File (files[0]));
+        int targetSlot = getSlotIndexAt ({ x, y });
+        if (targetSlot < 0)
+            targetSlot = audioProcessor.getActiveSlot();
+
+        audioProcessor.loadReferenceFile (targetSlot, juce::File (files[0]));
         updateLabels();
     }
     repaint();
 }
 
-void ZeroBiasAudioProcessorEditor::openFileChooser()
+void ZeroBiasAudioProcessorEditor::openFileChooserForSlot (int slotIndex)
 {
     fileChooser = std::make_unique<juce::FileChooser> (
         "Select a Reference Track", juce::File{}, "*.wav;*.mp3;*.flac;*.aiff;*.m4a");
 
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-    fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
+    fileChooser->launchAsync (flags, [this, slotIndex] (const juce::FileChooser& fc)
     {
         auto file = fc.getResult();
         if (file.existsAsFile())
         {
-            audioProcessor.loadReferenceFile (file);
+            audioProcessor.loadReferenceFile (slotIndex, file);
             updateLabels();
         }
     });
@@ -304,87 +389,135 @@ void ZeroBiasAudioProcessorEditor::openFileChooser()
 
 void ZeroBiasAudioProcessorEditor::resized()
 {
-    auto dropArea = getWaveformBounds();
-    auto topBar = dropArea.reduced (8, 5).removeFromTop (20);
+    addSlotButton.setBounds (getWidth() - 52, 15, 28, 26);
 
-    removeButton.setBounds (topBar.removeFromRight (20));
-    topBar.removeFromRight (4);
-    playPauseButton.setBounds (topBar.removeFromRight (20));
+    const int vis = audioProcessor.getVisibleSlots();
+    for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
+    {
+        const bool show = (i < vis);
+        if (! show)
+        {
+            playPauseButtons[static_cast<size_t> (i)].setVisible (false);
+            removeButtons[static_cast<size_t> (i)].setVisible (false);
+            fileLabels[static_cast<size_t> (i)].setVisible (false);
+            continue;
+        }
 
-    // Leave room on the right for timestamp + icons when loaded
-    fileLabel.setBounds (audioProcessor.hasReferenceLoaded()
-                             ? dropArea.reduced (12, 6).withTrimmedRight (145)
-                             : dropArea.reduced (12, 6));
+        auto dropArea = getSlotBounds (i);
+        auto topBar = dropArea.reduced (8, 5).removeFromTop (20);
 
-    auto toggleRow = juce::Rectangle<int> (24, 274, getWidth() - 48, 24);
+        removeButtons[static_cast<size_t> (i)].setBounds (topBar.removeFromRight (20));
+        topBar.removeFromRight (4);
+        playPauseButtons[static_cast<size_t> (i)].setBounds (topBar.removeFromRight (20));
+
+        const bool isLoaded = audioProcessor.isSlotLoaded (i);
+        fileLabels[static_cast<size_t> (i)].setVisible (true);
+        fileLabels[static_cast<size_t> (i)].setBounds (isLoaded
+            ? dropArea.reduced (12, 5).withTrimmedRight (145)
+            : dropArea.reduced (12, 5));
+    }
+
+    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
+
+    auto toggleRow = juce::Rectangle<int> (24, cardsBottom + 104, getWidth() - 48, 24);
     autoMatchToggle.setBounds (toggleRow.removeFromLeft (140));
     dawSyncToggle.setBounds (toggleRow.removeFromRight (136));
 
-    abButton.setBounds (24, 312, getWidth() - 48, 56);
+    abButton.setBounds (24, cardsBottom + 142, getWidth() - 48, 56);
 }
 
 void ZeroBiasAudioProcessorEditor::updateLabels()
 {
-    const bool hasTrack = audioProcessor.hasReferenceLoaded();
+    const int vis = audioProcessor.getVisibleSlots();
+    const int activeSlot = audioProcessor.getActiveSlot();
+    const bool activeHasTrack = audioProcessor.hasReferenceLoaded();
     const bool isSynced = dawSyncToggle.getToggleState();
-
-    abButton.setEnabled (hasTrack);
-    removeButton.setVisible (hasTrack);
     const bool isB = abButton.getToggleState();
-    playPauseButton.setVisible (hasTrack && ! isSynced && isB);
-    playPauseButton.setToggleState (audioProcessor.isRefPlaying(), juce::dontSendNotification);
 
-    if (hasTrack)
+    addSlotButton.setVisible (vis < ZeroBiasAudioProcessor::kNumSlots);
+    abButton.setEnabled (activeHasTrack);
+
+    for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
     {
-        fileLabel.setJustificationType (juce::Justification::topLeft);
-        fileLabel.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        fileLabel.setText (audioProcessor.getLoadedFileName(), juce::dontSendNotification);
-    }
-    else
-    {
-        fileLabel.setJustificationType (juce::Justification::centred);
-        fileLabel.setFont (juce::FontOptions (14.5f));
-        fileLabel.setText ("Click or drop WAV / MP3 / FLAC reference track here", juce::dontSendNotification);
+        if (i >= vis)
+            continue;
+
+        const bool isLoaded = audioProcessor.isSlotLoaded (i);
+        const bool isActive = (i == activeSlot);
+
+        auto& rm = removeButtons[static_cast<size_t> (i)];
+        rm.setVisible (isLoaded || vis > 1);
+        rm.setTooltip (isLoaded ? "Remove Reference Track" : "Remove Slot");
+
+        auto& pp = playPauseButtons[static_cast<size_t> (i)];
+        pp.setVisible (isLoaded && isActive && ! isSynced && isB);
+        pp.setToggleState (audioProcessor.isRefPlaying(), juce::dontSendNotification);
+
+        auto& lbl = fileLabels[static_cast<size_t> (i)];
+        if (isLoaded)
+        {
+            lbl.setJustificationType (juce::Justification::topLeft);
+            lbl.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            lbl.setText (audioProcessor.getLoadedFileName (i), juce::dontSendNotification);
+        }
+        else
+        {
+            lbl.setJustificationType (juce::Justification::centred);
+            lbl.setFont (juce::FontOptions (14.0f));
+            lbl.setText ("Click or drop WAV / MP3 / FLAC reference track here", juce::dontSendNotification);
+        }
     }
 
     resized();
 }
 
-float ZeroBiasAudioProcessorEditor::xToNorm (int mouseX) const
+float ZeroBiasAudioProcessorEditor::xToNorm (int slotIndex, int mouseX) const
 {
-    auto waveArea = getWaveformBounds().withTrimmedTop (26).reduced (10, 8);
+    auto waveArea = getSlotBounds (slotIndex).withTrimmedTop (24).reduced (10, 6);
     return juce::jlimit (0.0f, 1.0f,
         static_cast<float> (mouseX - waveArea.getX()) / static_cast<float> (waveArea.getWidth()));
 }
 
 void ZeroBiasAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (! getWaveformBounds().contains (e.getPosition()))
+    const int idx = getSlotIndexAt (e.getPosition());
+    if (idx < 0)
         return;
 
-    if (! audioProcessor.hasReferenceLoaded())
+    audioProcessor.selectSlot (idx);
+    updateLabels();
+
+    if (! audioProcessor.isSlotLoaded (idx))
     {
-        openFileChooser();
+        openFileChooserForSlot (idx);
         return;
     }
 
+    dragSlotIndex = idx;
     dragStartX = e.x;
-    audioProcessor.seekToNormalizedPosition (xToNorm (e.x));
+    audioProcessor.seekToNormalizedPosition (xToNorm (idx, e.x));
 }
 
 void ZeroBiasAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! audioProcessor.hasReferenceLoaded() || ! getWaveformBounds().contains (e.getPosition()))
+    if (dragSlotIndex < 0 || ! audioProcessor.isSlotLoaded (dragSlotIndex))
+        return;
+
+    if (! getSlotBounds (dragSlotIndex).contains (e.getPosition()))
         return;
 
     if (std::abs (e.x - dragStartX) > 8)
-        audioProcessor.setLoopRegion (xToNorm (dragStartX), xToNorm (e.x));
+        audioProcessor.setLoopRegion (xToNorm (dragSlotIndex, dragStartX), xToNorm (dragSlotIndex, e.x));
     else
-        audioProcessor.seekToNormalizedPosition (xToNorm (e.x));
+        audioProcessor.seekToNormalizedPosition (xToNorm (dragSlotIndex, e.x));
 }
 
 void ZeroBiasAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (getWaveformBounds().contains (e.getPosition()))
+    const int idx = getSlotIndexAt (e.getPosition());
+    if (idx >= 0 && audioProcessor.isSlotLoaded (idx))
+    {
+        audioProcessor.selectSlot (idx);
         audioProcessor.clearLoopRegion();
+    }
 }

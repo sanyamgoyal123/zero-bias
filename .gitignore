@@ -1,3 +1,14 @@
 build
-AGENTS.md
+build-release
+*.vst3
+*.component
+*.app
+*.dmg
+*.pkg
+
 guide.md
+
+.DS_Store
+.vscode/
+.idea/
+*.xcodeproj/

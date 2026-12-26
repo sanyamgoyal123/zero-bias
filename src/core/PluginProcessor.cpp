@@ -5,7 +5,10 @@ ZeroBiasAudioProcessor::ZeroBiasAudioProcessor()
     : AudioProcessor (BusesProperties()
                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "ZeroBiasState", createParameterLayout()) {
+      apvts (*this, nullptr, "ZeroBiasState", createParameterLayout())
+{
+    for (auto& p : playheadProgressAtomics)
+        p.store (0.0f);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ZeroBiasAudioProcessor::createParameterLayout() {
@@ -44,7 +47,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const bool listenToB = apvts.getRawParameterValue ("listen_b")->load() > 0.5f;
     const bool autoMatch = apvts.getRawParameterValue ("auto_match")->load() > 0.5f;
 
-    // 1. Check if FL Studio is actually sending audio (> -60 dBFS)
+    // 1. Check if DAW is sending audio (> -60 dBFS)
     const float blockPeak = buffer.getMagnitude (0, buffer.getNumSamples());
     const bool isMixActive = (blockPeak > 0.001f);
 
@@ -55,16 +58,24 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         mixLufsAtomic.store (liveMixLufs);
     }
 
-    // 2. Safely access reference track
+    // 2. Safely access active reference slot
     const juce::SpinLock::ScopedTryLockType lock (trackLock);
-    const bool hasRef = (lock.isLocked() && currentTrack != nullptr);
-    const juce::AudioBuffer<float>* refBuf = hasRef ? &currentTrack->buffer : nullptr;
-    const float refLufs = hasRef ? currentTrack->integratedLufs : -70.0f;
+    const int slotIdx = juce::jlimit (0, kNumSlots - 1, activeSlotAtomic.load());
+    auto& slot = slots[static_cast<size_t> (slotIdx)];
+
+    const bool hasRef = (lock.isLocked() && slot.track != nullptr);
+    const juce::AudioBuffer<float>* refBuf = hasRef ? &slot.track->buffer : nullptr;
+    const float refLufs = hasRef ? slot.track->integratedLufs : -70.0f;
     refLufsAtomic.store (refLufs);
 
-    // 3. Update Auto-Match offset ONLY while mix is active; otherwise hold last valid offset
-    if (hasRef && isMixActive && liveMixLufs > -45.0f && refLufs > -55.0f)
+    // 3. Update Auto-Match offset while mix is active, or immediately when switching slots
+    const bool slotChanged = (slotIdx != lastProcessedSlot);
+    lastProcessedSlot = slotIdx;
+
+    if (hasRef && (isMixActive || slotChanged) && liveMixLufs > -45.0f && refLufs > -55.0f)
         lastValidMatchDb = juce::jlimit (-24.0f, 12.0f, liveMixLufs - refLufs);
+    else if (! hasRef)
+        lastValidMatchDb = 0.0f;
 
     const float matchDb = (autoMatch && hasRef) ? lastValidMatchDb : 0.0f;
     appliedMatchDbAtomic.store (matchDb);
@@ -72,24 +83,13 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     const bool dawSync = apvts.getRawParameterValue ("daw_sync")->load() > 0.5f;
 
-    // Handle Reset or Click-to-Scrub requests safely on the audio thread
     if (resetRequested.exchange (false))
-        refPlayhead = 0;
+        slot.playhead = 0;
 
     const float seekReq = seekRequestAtomic.exchange (-1.0f);
     if (seekReq >= 0.0f && hasRef && refBuf->getNumSamples() > 0)
-    {
-        const float ls = loopStartNormAtomic.load();
-        const float le = loopEndNormAtomic.load();
-        float targetNorm = seekReq;
-        if (le > ls + 0.005f && (seekReq < ls || seekReq >= le))
-            targetNorm = ls;
+        slot.playhead = static_cast<int> (seekReq * static_cast<float> (refBuf->getNumSamples() - 1));
 
-        refPlayhead = static_cast<int> (targetNorm * static_cast<float> (refBuf->getNumSamples() - 1));
-    }
-
-    // Free mode: play only while on B and not manually paused.
-    // Sync mode: follow FL Studio's Play/Stop transport.
     bool shouldPlayRef = listenToB && refPlaying.load();
     if (dawSync)
     {
@@ -98,7 +98,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             if (auto pos = ph->getPosition())
                 shouldPlayRef = pos->getIsPlaying();
     }
-    
+
     int loopStartSample = 0;
     int loopEndSample = -1;
     if (hasRef && refBuf->getNumSamples() > 0)
@@ -111,56 +111,157 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             loopEndSample   = static_cast<int> (le * static_cast<float> (refBuf->getNumSamples()));
 
             // Always keep playhead inside active loop (even when paused)
-            if (refPlayhead < loopStartSample || refPlayhead >= loopEndSample)
-                refPlayhead = loopStartSample;
+            if (slot.playhead < loopStartSample || slot.playhead >= loopEndSample)
+                slot.playhead = loopStartSample;
         }
     }
 
-    abSwitcher.process (buffer, refBuf, refPlayhead, shouldPlayRef, listenToB, refGainLinear,
+    abSwitcher.process (buffer, refBuf, slot.playhead, shouldPlayRef, listenToB, refGainLinear,
                         loopStartSample, loopEndSample);
 
-    // Publish playhead position (0.0 to 1.0) for the UI
     if (hasRef && refBuf->getNumSamples() > 0)
-        playheadProgressAtomic.store (static_cast<float> (refPlayhead) / static_cast<float> (refBuf->getNumSamples()));
+        playheadProgressAtomics[static_cast<size_t> (slotIdx)].store (
+            static_cast<float> (slot.playhead) / static_cast<float> (refBuf->getNumSamples()));
     else
-        playheadProgressAtomic.store (0.0f);
+        playheadProgressAtomics[static_cast<size_t> (slotIdx)].store (0.0f);
 }
 
-void ZeroBiasAudioProcessor::loadReferenceFile (const juce::File& file) {
+void ZeroBiasAudioProcessor::addSlot() {
+    const int current = visibleSlotsAtomic.load();
+    if (current < kNumSlots)
+    {
+        visibleSlotsAtomic.store (current + 1);
+        trackVersionAtomic.fetch_add (1);
+    }
+}
+
+void ZeroBiasAudioProcessor::removeSlot (int slotIndex) {
+    const int vis = visibleSlotsAtomic.load();
+    if (vis <= 1 || slotIndex < 0 || slotIndex >= vis)
+        return;
+
+    int newActive = activeSlotAtomic.load();
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        if (slots[static_cast<size_t> (slotIndex)].track != nullptr)
+            retiredTracks.push_back (slots[static_cast<size_t> (slotIndex)].track);
+
+        for (int i = slotIndex; i < vis - 1; ++i)
+        {
+            slots[static_cast<size_t> (i)] = std::move (slots[static_cast<size_t> (i + 1)]);
+            playheadProgressAtomics[static_cast<size_t> (i)].store (
+                playheadProgressAtomics[static_cast<size_t> (i + 1)].load());
+        }
+
+        slots[static_cast<size_t> (vis - 1)] = TrackSlot{};
+        playheadProgressAtomics[static_cast<size_t> (vis - 1)].store (0.0f);
+    }
+
+    visibleSlotsAtomic.store (vis - 1);
+    if (newActive >= vis - 1)
+        newActive = vis - 2;
+    else if (newActive > slotIndex)
+        --newActive;
+
+    selectSlot (newActive);
+}
+
+void ZeroBiasAudioProcessor::selectSlot (int slotIndex) {
+    const int maxIdx = juce::jmax (0, visibleSlotsAtomic.load() - 1);
+    const int idx = juce::jlimit (0, maxIdx, slotIndex);
+    activeSlotAtomic.store (idx);
+
+    bool slotHasTrack = false;
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        const auto& slot = slots[static_cast<size_t> (idx)];
+        slotHasTrack = (slot.track != nullptr);
+        loopStartNormAtomic.store (slot.loopStartNorm);
+        loopEndNormAtomic.store (slot.loopEndNorm);
+
+        if (slotHasTrack && slot.track->buffer.getNumSamples() > 0)
+        {
+            playheadProgressAtomics[static_cast<size_t> (idx)].store (
+                static_cast<float> (slot.playhead) / static_cast<float> (slot.track->buffer.getNumSamples()));
+            refLufsAtomic.store (slot.track->integratedLufs);
+        }
+        else
+        {
+            playheadProgressAtomics[static_cast<size_t> (idx)].store (0.0f);
+            refLufsAtomic.store (-70.0f);
+        }
+    }
+
+    if (! slotHasTrack)
+    {
+        refPlaying.store (false);
+        if (auto* p = apvts.getParameter ("listen_b"))
+            p->setValueNotifyingHost (0.0f);
+    }
+
+    trackVersionAtomic.fetch_add (1);
+}
+
+void ZeroBiasAudioProcessor::loadReferenceFile (int slotIndex, const juce::File& file) {
     auto loaded = referenceLoader.loadFile (file, currentSampleRate);
     if (loaded == nullptr)
         return;
 
-    // Swap pointer quickly; keep old track alive in retiredTracks so audio thread never frees memory
-    const juce::SpinLock::ScopedLockType lock (trackLock);
-    if (currentTrack != nullptr)
-        retiredTracks.push_back (currentTrack);
-    currentTrack = std::move (loaded);
-    refPlayhead = 0;
-    clearLoopRegion();
+    const int idx = juce::jlimit (0, kNumSlots - 1, slotIndex);
+    if (idx >= visibleSlotsAtomic.load())
+        visibleSlotsAtomic.store (idx + 1);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        auto& slot = slots[static_cast<size_t> (idx)];
+        if (slot.track != nullptr)
+            retiredTracks.push_back (slot.track);
+        slot.track = std::move (loaded);
+        slot.playhead = 0;
+        slot.loopStartNorm = 0.0f;
+        slot.loopEndNorm = 0.0f;
+    }
+
+    playheadProgressAtomics[static_cast<size_t> (idx)].store (0.0f);
+    selectSlot (idx);
+}
+
+void ZeroBiasAudioProcessor::clearReferenceFile (int slotIndex) {
+    const int idx = juce::jlimit (0, kNumSlots - 1, slotIndex);
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        auto& slot = slots[static_cast<size_t> (idx)];
+        if (slot.track != nullptr)
+            retiredTracks.push_back (slot.track);
+        slot.track = nullptr;
+        slot.playhead = 0;
+        slot.loopStartNorm = 0.0f;
+        slot.loopEndNorm = 0.0f;
+    }
+
+    playheadProgressAtomics[static_cast<size_t> (idx)].store (0.0f);
+
+    if (idx == activeSlotAtomic.load())
+    {
+        lastValidMatchDb = 0.0f;
+        refPlaying.store (false);
+        loopStartNormAtomic.store (0.0f);
+        loopEndNormAtomic.store (0.0f);
+        appliedMatchDbAtomic.store (0.0f);
+        refLufsAtomic.store (-70.0f);
+
+        if (auto* p = apvts.getParameter ("listen_b"))
+            p->setValueNotifyingHost (0.0f);
+    }
+
     trackVersionAtomic.fetch_add (1);
 }
 
-void ZeroBiasAudioProcessor::clearReferenceFile() {
-    {
-        const juce::SpinLock::ScopedLockType lock (trackLock);
-        if (currentTrack != nullptr)
-            retiredTracks.push_back (currentTrack);
-        currentTrack = nullptr;
-        refPlayhead = 0;
-        lastValidMatchDb = 0.0f;
-    }
-
-    clearLoopRegion();
-    refPlaying.store (false);
-    playheadProgressAtomic.store (0.0f);
-    appliedMatchDbAtomic.store (0.0f);
-    refLufsAtomic.store (-70.0f);
-
-    if (auto* p = apvts.getParameter ("listen_b"))
-        p->setValueNotifyingHost (0.0f);
-
-    trackVersionAtomic.fetch_add (1);
+bool ZeroBiasAudioProcessor::isSlotLoaded (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return false;
+    const juce::SpinLock::ScopedLockType lock (trackLock);
+    return slots[static_cast<size_t> (slotIndex)].track != nullptr;
 }
 
 void ZeroBiasAudioProcessor::setLoopRegion (float startNorm, float endNorm) {
@@ -171,44 +272,89 @@ void ZeroBiasAudioProcessor::setLoopRegion (float startNorm, float endNorm) {
         clearLoopRegion();
         return;
     }
+
+    const int idx = juce::jlimit (0, kNumSlots - 1, activeSlotAtomic.load());
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        slots[static_cast<size_t> (idx)].loopStartNorm = s;
+        slots[static_cast<size_t> (idx)].loopEndNorm = e;
+    }
     loopStartNormAtomic.store (s);
     loopEndNormAtomic.store (e);
 }
 
 void ZeroBiasAudioProcessor::clearLoopRegion() {
+    const int idx = juce::jlimit (0, kNumSlots - 1, activeSlotAtomic.load());
+    {
+        const juce::SpinLock::ScopedLockType lock (trackLock);
+        slots[static_cast<size_t> (idx)].loopStartNorm = 0.0f;
+        slots[static_cast<size_t> (idx)].loopEndNorm = 0.0f;
+    }
     loopStartNormAtomic.store (0.0f);
     loopEndNormAtomic.store (0.0f);
 }
 
-juce::String ZeroBiasAudioProcessor::getLoadedFileName() const {
-    return currentTrack != nullptr ? currentTrack->fileName : "No reference loaded";
-}
-
-bool ZeroBiasAudioProcessor::hasReferenceLoaded() const {
-    return currentTrack != nullptr;
-}
-
-std::vector<float> ZeroBiasAudioProcessor::getWaveformPeaks() const {
+juce::String ZeroBiasAudioProcessor::getLoadedFileName (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return {};
     const juce::SpinLock::ScopedLockType lock (trackLock);
-    return currentTrack != nullptr ? currentTrack->waveformPeaks : std::vector<float>{};
+    const auto& slot = slots[static_cast<size_t> (slotIndex)];
+    return slot.track != nullptr ? slot.track->fileName : "No reference loaded";
 }
 
-double ZeroBiasAudioProcessor::getTrackDurationSeconds() const {
+std::vector<float> ZeroBiasAudioProcessor::getWaveformPeaks (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return {};
     const juce::SpinLock::ScopedLockType lock (trackLock);
-    if (currentTrack != nullptr && currentTrack->sampleRate > 0.0)
-        return static_cast<double> (currentTrack->buffer.getNumSamples()) / currentTrack->sampleRate;
+    const auto& slot = slots[static_cast<size_t> (slotIndex)];
+    return slot.track != nullptr ? slot.track->waveformPeaks : std::vector<float>{};
+}
+
+double ZeroBiasAudioProcessor::getTrackDurationSeconds (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return 0.0;
+    const juce::SpinLock::ScopedLockType lock (trackLock);
+    const auto& slot = slots[static_cast<size_t> (slotIndex)];
+    if (slot.track != nullptr && slot.track->sampleRate > 0.0)
+        return static_cast<double> (slot.track->buffer.getNumSamples()) / slot.track->sampleRate;
     return 0.0;
+}
+
+float ZeroBiasAudioProcessor::getPlayheadProgress (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return 0.0f;
+    return playheadProgressAtomics[static_cast<size_t> (slotIndex)].load();
+}
+
+float ZeroBiasAudioProcessor::getLoopStartNorm (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return 0.0f;
+    const juce::SpinLock::ScopedLockType lock (trackLock);
+    return slots[static_cast<size_t> (slotIndex)].loopStartNorm;
+}
+
+float ZeroBiasAudioProcessor::getLoopEndNorm (int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return 0.0f;
+    const juce::SpinLock::ScopedLockType lock (trackLock);
+    return slots[static_cast<size_t> (slotIndex)].loopEndNorm;
 }
 
 void ZeroBiasAudioProcessor::getStateInformation (juce::MemoryBlock& destData) {
     auto state = apvts.copyState();
-    state.setProperty ("schemaVersion", 1, nullptr);
-    state.setProperty ("loopStart", loopStartNormAtomic.load(), nullptr);
-    state.setProperty ("loopEnd",   loopEndNormAtomic.load(), nullptr);
+    state.setProperty ("schemaVersion", 2, nullptr);
+    state.setProperty ("visibleSlots", visibleSlotsAtomic.load(), nullptr);
+    state.setProperty ("activeSlot", activeSlotAtomic.load(), nullptr);
     {
         const juce::SpinLock::ScopedLockType lock (trackLock);
-        if (currentTrack != nullptr)
-            state.setProperty ("refFilePath", currentTrack->filePath, nullptr);
+        for (int i = 0; i < kNumSlots; ++i)
+        {
+            const auto& slot = slots[static_cast<size_t> (i)];
+            const juce::String prefix = "slot" + juce::String (i) + "_";
+            state.setProperty (prefix + "path", slot.track != nullptr ? slot.track->filePath : "", nullptr);
+            state.setProperty (prefix + "loopStart", slot.loopStartNorm, nullptr);
+            state.setProperty (prefix + "loopEnd",   slot.loopEndNorm, nullptr);
+        }
     }
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     copyXmlToBinary (*xml, destData);
@@ -216,24 +362,50 @@ void ZeroBiasAudioProcessor::getStateInformation (juce::MemoryBlock& destData) {
 
 void ZeroBiasAudioProcessor::setStateInformation (const void* data, int sizeInBytes) {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
-    if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
-    {
-        auto tree = juce::ValueTree::fromXml (*xml);
-        apvts.replaceState (tree);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
 
+    auto tree = juce::ValueTree::fromXml (*xml);
+    apvts.replaceState (tree);
+
+    const int schemaVer = static_cast<int> (tree.getProperty ("schemaVersion", 1));
+    if (schemaVer < 2)
+    {
+        visibleSlotsAtomic.store (1);
         const juce::String savedPath = tree.getProperty ("refFilePath").toString();
-        if (savedPath.isNotEmpty())
-        {
-            juce::File f (savedPath);
-            if (f.existsAsFile())
-                loadReferenceFile (f);
-        }
+        if (savedPath.isNotEmpty() && juce::File (savedPath).existsAsFile())
+            loadReferenceFile (0, juce::File (savedPath));
 
         const float ls = static_cast<float> (tree.getProperty ("loopStart", 0.0));
         const float le = static_cast<float> (tree.getProperty ("loopEnd", 0.0));
         if (le > ls)
             setLoopRegion (ls, le);
+        return;
     }
+
+    const int savedVis = juce::jlimit (1, kNumSlots, static_cast<int> (tree.getProperty ("visibleSlots", 1)));
+    visibleSlotsAtomic.store (savedVis);
+
+    for (int i = 0; i < kNumSlots; ++i)
+    {
+        const juce::String prefix = "slot" + juce::String (i) + "_";
+        const juce::String path = tree.getProperty (prefix + "path").toString();
+        const float ls = static_cast<float> (tree.getProperty (prefix + "loopStart", 0.0));
+        const float le = static_cast<float> (tree.getProperty (prefix + "loopEnd", 0.0));
+
+        if (i < savedVis && path.isNotEmpty() && juce::File (path).existsAsFile())
+            loadReferenceFile (i, juce::File (path));
+        else
+            clearReferenceFile (i);
+
+        if (le > ls && i < savedVis)
+        {
+            selectSlot (i);
+            setLoopRegion (ls, le);
+        }
+    }
+
+    selectSlot (static_cast<int> (tree.getProperty ("activeSlot", 0)));
 }
 
 juce::AudioProcessorEditor* ZeroBiasAudioProcessor::createEditor() {

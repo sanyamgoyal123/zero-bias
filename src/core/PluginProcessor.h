@@ -3,12 +3,15 @@
 #include "dsp/ABSwitcher.h"
 #include "analysis/ReferenceLoader.h"
 #include "dsp/LufsMeter.h"
+#include <array>
 #include <atomic>
 #include <memory>
 #include <vector>
 
 class ZeroBiasAudioProcessor : public juce::AudioProcessor {
 public:
+    static constexpr int kNumSlots = 4;
+
     ZeroBiasAudioProcessor();
     ~ZeroBiasAudioProcessor() override = default;
 
@@ -36,42 +39,61 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Called from UI thread
-    void loadReferenceFile (const juce::File& file);
-    void clearReferenceFile();
-    juce::String getLoadedFileName() const;
+    // Multi-slot management (UI thread)
+    int getVisibleSlots() const { return visibleSlotsAtomic.load(); }
+    void addSlot();
+    void removeSlot (int slotIndex);
+    void selectSlot (int slotIndex);
+    int getActiveSlot() const { return activeSlotAtomic.load(); }
+
+    void loadReferenceFile (int slotIndex, const juce::File& file);
+    void clearReferenceFile (int slotIndex);
+    bool isSlotLoaded (int slotIndex) const;
+    bool hasReferenceLoaded() const { return isSlotLoaded (activeSlotAtomic.load()); }
+
+    juce::String getLoadedFileName (int slotIndex) const;
+    std::vector<float> getWaveformPeaks (int slotIndex) const;
+    double getTrackDurationSeconds (int slotIndex) const;
+    float getPlayheadProgress (int slotIndex) const;
+    float getLoopStartNorm (int slotIndex) const;
+    float getLoopEndNorm (int slotIndex) const;
+
     void setRefPlaying (bool shouldPlay) { refPlaying.store (shouldPlay); }
     bool isRefPlaying() const { return refPlaying.load(); }
-    bool hasReferenceLoaded() const;
     void resetRefPlayhead() { resetRequested.store (true); }
 
     float getMixLufs() const { return mixLufsAtomic.load(); }
     float getRefLufs() const { return refLufsAtomic.load(); }
     float getAppliedMatchDb() const { return appliedMatchDbAtomic.load(); }
-    float getPlayheadProgress() const { return playheadProgressAtomic.load(); }
     void seekToNormalizedPosition (float normPos) { seekRequestAtomic.store (juce::jlimit (0.0f, 1.0f, normPos)); }
     void setLoopRegion (float startNorm, float endNorm);
     void clearLoopRegion();
-    float getLoopStartNorm() const { return loopStartNormAtomic.load(); }
-    float getLoopEndNorm() const   { return loopEndNormAtomic.load(); }
     int getTrackVersion() const { return trackVersionAtomic.load(); }
-    std::vector<float> getWaveformPeaks() const;
-    double getTrackDurationSeconds() const;
 
     juce::AudioProcessorValueTreeState apvts;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    struct TrackSlot
+    {
+        std::shared_ptr<ReferenceTrackData> track;
+        int playhead = 0;
+        float loopStartNorm = 0.0f;
+        float loopEndNorm = 0.0f;
+    };
+
     ABSwitcher abSwitcher;
     ReferenceLoader referenceLoader;
 
-    // Safe handoff between UI thread and Audio thread
     mutable juce::SpinLock trackLock;
-    std::shared_ptr<ReferenceTrackData> currentTrack;
+    std::array<TrackSlot, kNumSlots> slots;
     std::vector<std::shared_ptr<ReferenceTrackData>> retiredTracks;
 
-    int refPlayhead = 0;
+    std::atomic<int> visibleSlotsAtomic { 1 };
+    std::atomic<int> activeSlotAtomic { 0 };
+    int lastProcessedSlot = -1;
+
     double currentSampleRate = 44100.0;
     std::atomic<bool> refPlaying { false };
     std::atomic<bool> resetRequested { false };
@@ -81,11 +103,12 @@ private:
     std::atomic<float> refLufsAtomic { -70.0f };
     std::atomic<float> appliedMatchDbAtomic { 0.0f };
     float lastValidMatchDb = 0.0f;
-    std::atomic<float> playheadProgressAtomic { 0.0f };
+
+    std::array<std::atomic<float>, kNumSlots> playheadProgressAtomics {};
     std::atomic<float> seekRequestAtomic { -1.0f };
     std::atomic<int> trackVersionAtomic { 0 };
     std::atomic<float> loopStartNormAtomic { 0.0f };
-    std::atomic<float> loopEndNormAtomic { 0.0f }; // 0.0 == no loop active
+    std::atomic<float> loopEndNormAtomic { 0.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

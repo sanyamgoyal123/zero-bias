@@ -146,6 +146,24 @@ public:
             return;
         }
 
+        if (button.getComponentID() == "add_slot_btn")
+        {
+            auto bg = isDown ? juce::Colour (0xff2a3346)
+                             : (isHighlighted ? juce::Colour (0xff202738) : juce::Colour (0xff151924));
+            g.setColour (bg);
+            g.fillRoundedRectangle (bounds, 6.0f);
+
+            g.setColour (isHighlighted ? juce::Colour (0xff38bdf8).withAlpha (0.85f)
+                                       : juce::Colours::white.withAlpha (0.14f));
+            g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+
+            const auto c = bounds.getCentre();
+            g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xff9aa3b2));
+            g.drawLine (c.x - 4.5f, c.y, c.x + 4.5f, c.y, 1.8f);
+            g.drawLine (c.x, c.y - 4.5f, c.x, c.y + 4.5f, 1.8f);
+            return;
+        }
+
         // Standard machined button ("Load Track")
         auto bg = juce::Colour (0xff1c212d);
         if (isDown)        bg = juce::Colour (0xff2a3142);
@@ -165,7 +183,8 @@ public:
     {
         if (button.getComponentID() == "ab_switch"
             || button.getComponentID() == "remove_btn"
-            || button.getComponentID() == "play_pause_btn")
+            || button.getComponentID() == "play_pause_btn"
+            || button.getComponentID() == "add_slot_btn")
             return;
 
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));

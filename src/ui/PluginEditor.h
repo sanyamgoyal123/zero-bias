@@ -1,6 +1,7 @@
 #pragma once
 #include "core/PluginProcessor.h"
 #include "ui/ZeroBiasLookAndFeel.h"
+#include <array>
 
 class ZeroBiasAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      public juce::FileDragAndDropTarget,
@@ -15,6 +16,7 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
@@ -23,22 +25,31 @@ public:
     void mouseDoubleClick (const juce::MouseEvent& e) override;
 
 private:
-    void timerCallback() override;
-    void openFileChooser();
-    void updateLabels();
-    float xToNorm (int mouseX) const;
+    static constexpr int kWidth      = 620;
+    static constexpr int kCardHeight = 96;
+    static constexpr int kCardGap    = 10;
+    static constexpr int kCardsTopY  = 56;
 
-    juce::Rectangle<int> getWaveformBounds() const { return { 24, 58, getWidth() - 48, 112 }; }
+    void timerCallback() override;
+    void openFileChooserForSlot (int slotIndex);
+    void updateLabels();
+    void updateWindowSize();
+
+    juce::Rectangle<int> getSlotBounds (int slotIndex) const;
+    int getSlotIndexAt (juce::Point<int> pt) const;
+    float xToNorm (int slotIndex, int mouseX) const;
 
     ZeroBiasAudioProcessor& audioProcessor;
     ZeroBiasLookAndFeel customLookAndFeel;
 
+    juce::TextButton addSlotButton;
     juce::TextButton abButton;
-    juce::TextButton playPauseButton;
-    juce::TextButton removeButton;
     juce::ToggleButton autoMatchToggle { "Auto Match" };
     juce::ToggleButton dawSyncToggle { "Sync to DAW" };
-    juce::Label fileLabel;
+
+    std::array<juce::TextButton, ZeroBiasAudioProcessor::kNumSlots> playPauseButtons;
+    std::array<juce::TextButton, ZeroBiasAudioProcessor::kNumSlots> removeButtons;
+    std::array<juce::Label, ZeroBiasAudioProcessor::kNumSlots> fileLabels;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> abAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoMatchAttachment;
@@ -46,9 +57,10 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     int lastTrackVersion = -1;
-    bool isDraggingFile = false;
+    int hoveredDropSlot = -1;
+    int dragSlotIndex = -1;
     int dragStartX = 0;
-    std::vector<float> cachedPeaks;
+    std::array<std::vector<float>, ZeroBiasAudioProcessor::kNumSlots> cachedPeaks;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessorEditor)
 };
