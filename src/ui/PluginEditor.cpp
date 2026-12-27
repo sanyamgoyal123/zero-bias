@@ -30,6 +30,12 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
 {
     setLookAndFeel (&customLookAndFeel);
 
+    settingsButton.setComponentID ("settings_btn");
+    settingsButton.setTooltip ("User Settings (settings.xml)");
+    settingsButton.onClick = [this] { openSettingsModal(); };
+    // hiding settings feature for now
+    // addAndMakeVisible (settingsButton);
+
     addSlotButton.setComponentID ("add_slot_btn");
     addSlotButton.setTooltip ("Add Reference Track Slot (Max 4)");
     addSlotButton.onClick = [this]
@@ -176,6 +182,30 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
 ZeroBiasAudioProcessorEditor::~ZeroBiasAudioProcessorEditor()
 {
     setLookAndFeel (nullptr);
+}
+
+void ZeroBiasAudioProcessorEditor::openSettingsModal()
+{
+    if (settingsModal == nullptr)
+    {
+        settingsModal = std::make_unique<SettingsModal> (audioProcessor.getUserSettings());
+        settingsModal->onSettingsChanged = [this]
+        {
+            audioProcessor.recomputeAllSlotMetrics();
+            updateLabels();
+            repaint();
+        };
+        settingsModal->onCloseRequested = [this]
+        {
+            if (settingsModal != nullptr)
+                settingsModal->setVisible (false);
+        };
+        addAndMakeVisible (*settingsModal);
+    }
+
+    settingsModal->setBounds (getLocalBounds());
+    settingsModal->setVisible (true);
+    settingsModal->toFront (true);
 }
 
 void ZeroBiasAudioProcessorEditor::updateWindowSize()
@@ -681,6 +711,7 @@ void ZeroBiasAudioProcessorEditor::openFileChooserForSlot (int slotIndex)
 void ZeroBiasAudioProcessorEditor::resized()
 {
     addSlotButton.setBounds (getWidth() - 52, 15, 28, 26);
+    settingsButton.setBounds (getWidth() - 86, 15, 28, 26);
 
     const int vis = audioProcessor.getVisibleSlots();
     for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
@@ -748,6 +779,9 @@ void ZeroBiasAudioProcessorEditor::resized()
     refTrimSlider.setBounds (240, cardsBottom + 340, 144, 24);
 
     abButton.setBounds (24, cardsBottom + 378, getWidth() - 48, 56);
+
+    if (settingsModal != nullptr)
+        settingsModal->setBounds (getLocalBounds());
 }
 
 void ZeroBiasAudioProcessorEditor::updateLabels()

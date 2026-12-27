@@ -1,7 +1,10 @@
 #pragma once
 #include "core/PluginProcessor.h"
 #include "ui/ZeroBiasLookAndFeel.h"
+#include "ui/SettingsModal.h"
+
 #include <array>
+#include <memory>
 
 class ZeroBiasAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      public juce::FileDragAndDropTarget,
@@ -34,6 +37,7 @@ private:
 
     void timerCallback() override;
     void openFileChooserForSlot (int slotIndex);
+    void openSettingsModal();
     void updateLabels();
     void updateWindowSize();
     void drawHeader (juce::Graphics& g);
@@ -52,6 +56,7 @@ private:
     ZeroBiasAudioProcessor& audioProcessor;
     ZeroBiasLookAndFeel customLookAndFeel;
 
+    juce::TextButton settingsButton;
     juce::TextButton addSlotButton;
     juce::TextButton abButton;
     juce::ToggleButton autoMatchToggle { "Auto Match" };
@@ -71,6 +76,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoMatchAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dawSyncAttachment;
     std::unique_ptr<juce::FileChooser> fileChooser;
+    std::unique_ptr<SettingsModal> settingsModal;
 
     int lastTrackVersion = -1;
     int hoveredDropSlot = -1;

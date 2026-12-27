@@ -36,6 +36,7 @@ target_sources(ZeroBias PRIVATE
     src/core/PluginProcessor.cpp
     src/core/UserSettings.cpp
     src/ui/PluginEditor.cpp
+    src/ui/SettingsModal.cpp
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
     src/dsp/MonitorProcessor.cpp

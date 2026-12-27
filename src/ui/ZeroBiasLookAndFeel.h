@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
 
 class ZeroBiasLookAndFeel : public juce::LookAndFeel_V4 {
 public:
@@ -146,7 +147,7 @@ public:
             return;
         }
 
-        if (button.getComponentID() == "add_slot_btn")
+        if (button.getComponentID() == "add_slot_btn" || button.getComponentID() == "settings_btn")
         {
             auto bg = isDown ? juce::Colour (0xff2a3346)
                              : (isHighlighted ? juce::Colour (0xff202738) : juce::Colour (0xff151924));
@@ -159,8 +160,28 @@ public:
 
             const auto c = bounds.getCentre();
             g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xff9aa3b2));
-            g.drawLine (c.x - 4.5f, c.y, c.x + 4.5f, c.y, 1.8f);
-            g.drawLine (c.x, c.y - 4.5f, c.x, c.y + 4.5f, 1.8f);
+            // g.drawLine (c.x - 4.5f, c.y, c.x + 4.5f, c.y, 1.8f);
+            // g.drawLine (c.x, c.y - 4.5f, c.x, c.y + 4.5f, 1.8f);
+
+            if (button.getComponentID() == "add_slot_btn")
+            {
+                g.drawLine (c.x - 4.5f, c.y, c.x + 4.5f, c.y, 1.8f);
+                g.drawLine (c.x, c.y - 4.5f, c.x, c.y + 4.5f, 1.8f);
+            }
+            else
+            {
+                const float rInner = 3.0f;
+                const float rOuter = 5.4f;
+                g.drawEllipse (c.x - rInner, c.y - rInner, rInner * 2.0f, rInner * 2.0f, 1.5f);
+                for (int t = 0; t < 8; ++t)
+                {
+                    const float angle = static_cast<float> (t) * juce::MathConstants<float>::pi * 0.25f;
+                    const float cosA = std::cos (angle);
+                    const float sinA = std::sin (angle);
+                    g.drawLine (c.x + cosA * 3.8f, c.y + sinA * 3.8f,
+                                c.x + cosA * rOuter, c.y + sinA * rOuter, 1.6f);
+                }
+            }
             return;
         }
 
@@ -229,7 +250,8 @@ public:
         if (button.getComponentID() == "ab_switch"
             || button.getComponentID() == "remove_btn"
             || button.getComponentID() == "play_pause_btn"
-            || button.getComponentID() == "add_slot_btn")
+            || button.getComponentID() == "add_slot_btn"
+            || button.getComponentID() == "settings_btn")
             return;
         
         if (button.getComponentID() == "band_solo_btn" || button.getComponentID() == "monitor_pill_btn")
