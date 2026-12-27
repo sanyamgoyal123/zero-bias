@@ -60,3 +60,12 @@ void ABSwitcher::process (juce::AudioBuffer<float>& dawBuffer,
         }
     }
 }
+
+void ABSwitcher::setCrossfadeMs (double sampleRate, float ms)
+{
+    const float current = crossfade.getCurrentValue();
+    const float target  = crossfade.getTargetValue();
+    crossfade.reset (sampleRate, juce::jlimit (2.0f, 50.0f, ms) * 0.001);
+    crossfade.setCurrentAndTargetValue (current);
+    crossfade.setTargetValue (target);
+}

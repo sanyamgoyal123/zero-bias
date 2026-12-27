@@ -12,6 +12,7 @@ public:
                   float refTargetGainLinear,
                   int loopStart = 0,
                   int loopEnd = -1);
+    void setCrossfadeMs (double sampleRate, float ms);
 
 private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> crossfade;

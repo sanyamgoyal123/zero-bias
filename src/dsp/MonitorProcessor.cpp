@@ -274,7 +274,10 @@ std::array<float, MonitorProcessor::kNumBands> MonitorProcessor::measureTrackBan
     const juce::AudioBuffer<float>& buffer,
     double sampleRate,
     int startSample,
-    int numSamplesToMeasure)
+    int numSamplesToMeasure,
+    float subHz,
+    float lowMidHz,
+    float highHz)
 {
     std::array<float, kNumBands> profile { 0.0f, 0.0f, 0.0f, 0.0f };
     const int totalSamples = buffer.getNumSamples();
@@ -289,6 +292,7 @@ std::array<float, MonitorProcessor::kNumBands> MonitorProcessor::measureTrackBan
 
     FourBandSplitter splitter;
     splitter.prepare (sampleRate, 512);
+    splitter.setCrossovers (subHz, lowMidHz, highHz);
 
     std::array<double, kNumBands> sumEnergy { 0.0, 0.0, 0.0, 0.0 };
     std::array<float, kNumBands> bands {};
@@ -317,4 +321,20 @@ std::array<float, MonitorProcessor::kNumBands> MonitorProcessor::measureTrackBan
         profile[b] = static_cast<float> (bandDb - totalDb);
     }
     return profile;
+}
+
+void MonitorProcessor::FourBandSplitter::setCrossovers (float subHz, float lowMidHz, float highHz)
+{
+    lp120.setCutoffFrequency (subHz);
+    hp120.setCutoffFrequency (subHz);
+    lp500.setCutoffFrequency (lowMidHz);
+    hp500.setCutoffFrequency (lowMidHz);
+    lp4k.setCutoffFrequency  (highHz);
+    hp4k.setCutoffFrequency  (highHz);
+}
+
+void MonitorProcessor::setCrossovers (float subHz, float lowMidHz, float highHz)
+{
+    monitorSplitter.setCrossovers (subHz, lowMidHz, highHz);
+    mixAnalyzerSplitter.setCrossovers (subHz, lowMidHz, highHz);
 }

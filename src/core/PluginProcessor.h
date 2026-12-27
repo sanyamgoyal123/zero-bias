@@ -4,6 +4,8 @@
 #include "analysis/ReferenceLoader.h"
 #include "dsp/LufsMeter.h"
 #include "dsp/MonitorProcessor.h"
+#include "core/UserSettings.h"
+
 #include <array>
 #include <atomic>
 #include <memory>
@@ -76,6 +78,10 @@ public:
     void recomputeSlotMetrics (int slotIndex);
     bool isMixClipping() const { return mixClippedAtomic.load(); }
 
+    UserSettings& getUserSettings() { return userSettings; }
+    const UserSettings& getUserSettings() const { return userSettings; }
+    void recomputeAllSlotMetrics();
+
     juce::AudioProcessorValueTreeState apvts;
 
 private:
@@ -127,6 +133,9 @@ private:
     std::atomic<float> phaseCorrelationAtomic { 1.0f };
     int clipHoldSamples = 0;
     std::atomic<bool> mixClippedAtomic { false };
+
+    UserSettings userSettings;
+    int lastSettingsVersion = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

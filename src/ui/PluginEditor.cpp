@@ -11,6 +11,18 @@ namespace
         const int secs  = total % 60;
         return juce::String::formatted ("%02d:%02d", mins, secs);
     }
+
+    juce::String formatHz (float hz)
+    {
+        if (hz >= 1000.0f)
+        {
+            const float khz = hz / 1000.0f;
+            return (std::abs (khz - std::round (khz)) < 0.05f)
+                       ? juce::String (static_cast<int> (std::round (khz))) + " kHz"
+                       : juce::String (khz, 1) + " kHz";
+        }
+        return juce::String (static_cast<int> (std::round (hz))) + " Hz";
+    }
 }
 
 ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcessor& p)
@@ -239,7 +251,7 @@ void ZeroBiasAudioProcessorEditor::drawHeader (juce::Graphics& g)
     g.fillRoundedRectangle (badge, 4.0f);
     g.setColour (juce::Colour (0xff64748b));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    g.drawFittedText ("v1.1.5", badge.toNearestInt(), juce::Justification::centred, 1);
+    g.drawFittedText ("v2.0.0", badge.toNearestInt(), juce::Justification::centred, 1);
 }
 
 void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool isActive)
@@ -453,7 +465,14 @@ void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
                       juce::Justification::centredLeft, 1);
 
     const std::array<juce::String, 4> titles { "SUB", "LOW-MID", "MID", "HIGH" };
-    const std::array<juce::String, 4> ranges { "< 120 Hz", "120 - 500 Hz", "500 Hz - 4 kHz", "> 4 kHz" };
+
+    const auto& cfg = audioProcessor.getUserSettings();
+    const juce::String sSub = formatHz (cfg.getCrossoverSubHz());
+    const juce::String sLm  = formatHz (cfg.getCrossoverLowMidHz());
+    const juce::String sHi  = formatHz (cfg.getCrossoverHighHz());
+    const std::array<juce::String, 4> ranges {
+        "< " + sSub, sSub + " - " + sLm, sLm + " - " + sHi, "> " + sHi
+    };
 
     const int activeBand = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::bandSolo)->load());
     const bool hasRef    = audioProcessor.hasReferenceLoaded();
@@ -565,9 +584,10 @@ void ZeroBiasAudioProcessorEditor::drawMonitorStrip (juce::Graphics& g)
     g.setColour (juce::Colour (0xff222836));
     g.fillRoundedRectangle (corrTrack, 3.0f);
 
-    const auto corrCol = (corr < -0.15f) ? juce::Colour (0xfff43f5e)
-                       : (corr <  0.20f) ? juce::Colour (0xfff59e0b)
-                                         : juce::Colour (0xff22c55e);
+    const float phaseWarn = audioProcessor.getUserSettings().getPhaseWarnThreshold();
+    const auto corrCol = (corr < phaseWarn) ? juce::Colour (0xfff43f5e)
+                       : (corr < 0.20f)     ? juce::Colour (0xfff59e0b)
+                                            : juce::Colour (0xff22c55e);
     const float corrCenterX = corrTrack.getCentreX();
     const float corrDotX = corrTrack.getX() + corrNorm * corrTrack.getWidth();
     const float fillX = std::min (corrCenterX, corrDotX);

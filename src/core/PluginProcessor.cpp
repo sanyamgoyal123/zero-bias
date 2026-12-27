@@ -45,6 +45,12 @@ void ZeroBiasAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     mixLufsMeter.prepare (sampleRate);
     monitorProcessor.prepare (sampleRate, samplesPerBlock);
 
+    abSwitcher.setCrossfadeMs (sampleRate, userSettings.getAbCrossfadeMs());
+    monitorProcessor.setCrossovers (userSettings.getCrossoverSubHz(),
+                                    userSettings.getCrossoverLowMidHz(),
+                                    userSettings.getCrossoverHighHz());
+    lastSettingsVersion = userSettings.getVersion();
+
     if (sampleRate > 0.0 && std::abs (sampleRate - prevRate) > 1.0)
         triggerAsyncUpdate();
 }
@@ -84,7 +90,10 @@ void ZeroBiasAudioProcessor::handleAsyncUpdate() {
             juce::File f (path);
             if (f.existsAsFile())
             {
-                auto reloaded = referenceLoader.loadFile (f, targetRate);
+                auto reloaded = referenceLoader.loadFile (f, targetRate,
+                              userSettings.getCrossoverSubHz(),
+                              userSettings.getCrossoverLowMidHz(),
+                              userSettings.getCrossoverHighHz());
                 if (reloaded != nullptr)
                 {
                     std::shared_ptr<ReferenceTrackData> oldTrack;
@@ -123,6 +132,16 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     // Export-Safe Monitoring: hard-bypass during offline DAW render/export
     if (isNonRealtime())
         return;
+    
+    const int sVer = userSettings.getVersion();
+    if (sVer != lastSettingsVersion)
+    {
+        lastSettingsVersion = sVer;
+        abSwitcher.setCrossfadeMs (currentSampleRate.load(), userSettings.getAbCrossfadeMs());
+        monitorProcessor.setCrossovers (userSettings.getCrossoverSubHz(),
+                                        userSettings.getCrossoverLowMidHz(),
+                                        userSettings.getCrossoverHighHz());
+    }
 
     for (auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
@@ -135,8 +154,9 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     smoothedMixPeakLinear = std::max (blockPeak, smoothedMixPeakLinear * 0.96f);
     mixPeakDbAtomic.store (juce::Decibels::gainToDecibels (smoothedMixPeakLinear, -70.0f));
 
-    if (blockPeak >= 0.995f)
-        clipHoldSamples = static_cast<int> (currentSampleRate.load() * 2.0); // hold CLIP for 2 sec
+    const float clipLinear = juce::Decibels::decibelsToGain (userSettings.getClipCeilingDb());
+    if (blockPeak >= clipLinear)
+        clipHoldSamples = static_cast<int> (currentSampleRate.load() * static_cast<double> (userSettings.getClipHoldSec()));
     else
         clipHoldSamples = juce::jmax (0, clipHoldSamples - buffer.getNumSamples());
 
@@ -329,7 +349,10 @@ void ZeroBiasAudioProcessor::removeSlot (int slotIndex) {
 }
 
 void ZeroBiasAudioProcessor::loadReferenceFile (int slotIndex, const juce::File& file) {
-    auto loaded = referenceLoader.loadFile (file, currentSampleRate.load());
+    auto loaded = referenceLoader.loadFile (file, currentSampleRate.load(),
+                              userSettings.getCrossoverSubHz(),
+                              userSettings.getCrossoverLowMidHz(),
+                              userSettings.getCrossoverHighHz());
     if (loaded == nullptr)
         return;
 
@@ -448,8 +471,12 @@ void ZeroBiasAudioProcessor::recomputeSlotMetrics (int slotIndex) {
     if (trackCopy == nullptr || trackCopy->buffer.getNumSamples() <= 0)
         return;
 
+    const float subHz = userSettings.getCrossoverSubHz();
+    const float lmHz  = userSettings.getCrossoverLowMidHz();
+    const float hiHz  = userSettings.getCrossoverHighHz();
+
     float newLufs = trackCopy->integratedLufs;
-    auto newBands = trackCopy->bandRelativeDb;
+    std::array<float, MonitorProcessor::kNumBands> newBands;
 
     if (le > ls + 0.005f)
     {
@@ -457,7 +484,11 @@ void ZeroBiasAudioProcessor::recomputeSlotMetrics (int slotIndex) {
         const int startSmp = static_cast<int> (ls * static_cast<float> (total - 1));
         const int lenSmp   = juce::jmax (1, static_cast<int> ((le - ls) * static_cast<float> (total)));
         newLufs  = LufsMeter::measureIntegratedLufs (trackCopy->buffer, trackCopy->sampleRate, startSmp, lenSmp);
-        newBands = MonitorProcessor::measureTrackBandProfile (trackCopy->buffer, trackCopy->sampleRate, startSmp, lenSmp);
+        newBands = MonitorProcessor::measureTrackBandProfile (trackCopy->buffer, trackCopy->sampleRate, startSmp, lenSmp, subHz, lmHz, hiHz);
+    }
+    else
+    {
+        newBands = MonitorProcessor::measureTrackBandProfile (trackCopy->buffer, trackCopy->sampleRate, 0, -1, subHz, lmHz, hiHz);
     }
 
     {
@@ -593,4 +624,10 @@ juce::AudioProcessorEditor* ZeroBiasAudioProcessor::createEditor() {
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
     return new ZeroBiasAudioProcessor();
+}
+
+void ZeroBiasAudioProcessor::recomputeAllSlotMetrics()
+{
+    for (int i = 0; i < kNumSlots; ++i)
+        recomputeSlotMetrics (i);
 }

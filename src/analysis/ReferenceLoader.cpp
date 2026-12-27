@@ -8,7 +8,10 @@ ReferenceLoader::ReferenceLoader() {
 }
 
 std::shared_ptr<ReferenceTrackData> ReferenceLoader::loadFile (const juce::File& file,
-                                                               double targetSampleRate) {
+                                                               double targetSampleRate,
+                                                                float subHz,
+                                                                float lowMidHz,
+                                                                float highHz) {
     std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
     if (reader == nullptr || reader->lengthInSamples <= 0)
         return nullptr;
@@ -42,7 +45,7 @@ std::shared_ptr<ReferenceTrackData> ReferenceLoader::loadFile (const juce::File&
     }
 
     data->integratedLufs = LufsMeter::measureIntegratedLufs (data->buffer, targetSampleRate);
-    data->bandRelativeDb = MonitorProcessor::measureTrackBandProfile (data->buffer, targetSampleRate);
+    data->bandRelativeDb = MonitorProcessor::measureTrackBandProfile (data->buffer, targetSampleRate, 0, -1, subHz, lowMidHz, highHz);
     // Build 400 normalized peak bars for the UI waveform display
     constexpr int numBins = 400;
     data->waveformPeaks.assign (numBins, 0.0f);

@@ -27,11 +27,14 @@ public:
     // Real-time safe: returns smoothed stereo phase correlation (-1.0 to +1.0)
     float analyzePhaseCorrelation (const juce::AudioBuffer<float>& buffer);
 
-    // Offline helper: computes 4-band tonal profile of a track or loop slice
     static std::array<float, kNumBands> measureTrackBandProfile (const juce::AudioBuffer<float>& buffer,
-                                                                double sampleRate,
-                                                                int startSample = 0,
-                                                                int numSamplesToMeasure = -1);
+                                                                 double sampleRate,
+                                                                 int startSample = 0,
+                                                                 int numSamplesToMeasure = -1,
+                                                                 float subHz = 120.0f,
+                                                                 float lowMidHz = 500.0f,
+                                                                 float highHz = 4000.0f);
+    void setCrossovers (float subHz, float lowMidHz, float highHz);
 
 private:
     struct FourBandSplitter {
@@ -42,6 +45,7 @@ private:
         void prepare (double sampleRate, int maxBlockSize);
         void reset();
         void splitSample (int ch, float x, std::array<float, kNumBands>& outBands);
+        void setCrossovers (float subHz, float lowMidHz, float highHz);
     };
 
     struct SpeakerFilterChannel {

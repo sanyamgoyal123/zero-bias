@@ -19,9 +19,11 @@ class ReferenceLoader {
 public:
     ReferenceLoader();
 
-    // Loads & resamples an audio file into memory (call off the audio thread)
     std::shared_ptr<ReferenceTrackData> loadFile (const juce::File& file,
-                                                  double targetSampleRate);
+                                                  double targetSampleRate,
+                                                  float subHz = 120.0f,
+                                                  float lowMidHz = 500.0f,
+                                                  float highHz = 4000.0f);
 
 private:
     juce::AudioFormatManager formatManager;
