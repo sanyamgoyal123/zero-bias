@@ -81,6 +81,9 @@ void MonitorProcessor::prepare (double sampleRate, int maxBlockSize) {
 
     // ~1.0 second smoothing for readable tonal balance bars
     analyzerAlpha = 1.0 - std::exp (-1.0 / (sr * 1.0));
+    switchFade.reset (sr, 0.008); // 8ms click-free fade on monitor mode switch
+    switchFade.setCurrentAndTargetValue (1.0f);
+    corrAlpha = 1.0 - std::exp (-1.0 / (sr * 0.3)); // 300ms correlation smoothing
     reset();
 }
 
@@ -90,6 +93,9 @@ void MonitorProcessor::reset() {
     for (auto& ch : speakerChannels)
         ch.reset();
     smoothedBandEnergy.fill (0.0);
+    switchFade.setCurrentAndTargetValue (1.0f);
+    smoothedLR = smoothedL2 = smoothedR2 = 0.0;
+    currentCorrelation = 1.0f;
 }
 
 void MonitorProcessor::process (juce::AudioBuffer<float>& buffer,
@@ -100,6 +106,22 @@ void MonitorProcessor::process (juce::AudioBuffer<float>& buffer,
     const int numChannels = juce::jmin (2, buffer.getNumChannels());
     if (numSamples <= 0 || numChannels <= 0)
         return;
+
+    if (bandSolo != lastBandSolo || stereoMode != lastStereoMode || speakerMode != lastSpeakerMode)
+    {
+        if (bandSolo != lastBandSolo)
+            monitorSplitter.reset();
+        if (speakerMode != lastSpeakerMode)
+            for (auto& ch : speakerChannels)
+                ch.reset();
+
+        lastBandSolo    = bandSolo;
+        lastStereoMode  = stereoMode;
+        lastSpeakerMode = speakerMode;
+
+        switchFade.setCurrentAndTargetValue (0.0f);
+        switchFade.setTargetValue (1.0f);
+    }
 
     // 1. 4-Band Solo (if active)
     if (bandSolo != BandSolo::Off)
@@ -144,35 +166,46 @@ void MonitorProcessor::process (juce::AudioBuffer<float>& buffer,
     }
 
     // 3. Speaker Emulation (Studio = Bypass)
-    if (speakerMode == SpeakerMode::Studio)
-        return;
-
-    for (int s = 0; s < numSamples; ++s)
+    if (speakerMode != SpeakerMode::Studio)
     {
-        if (speakerMode == SpeakerMode::Phone && numChannels == 2)
+        for (int s = 0; s < numSamples; ++s)
         {
-            // Phone speakers are mono
-            const float mono = 0.5f * (buffer.getSample (0, s) + buffer.getSample (1, s));
-            auto& f = speakerChannels[0];
-            float y = f.phoneLp.processSample (f.phonePeak.processSample (f.phoneHp.processSample (mono)));
-            buffer.setSample (0, s, y);
-            buffer.setSample (1, s, y);
-            continue;
+            if (speakerMode == SpeakerMode::Phone && numChannels == 2)
+            {
+                // Phone speakers are mono
+                const float mono = 0.5f * (buffer.getSample (0, s) + buffer.getSample (1, s));
+                auto& f = speakerChannels[0];
+                float y = f.phoneLp.processSample (f.phonePeak.processSample (f.phoneHp.processSample (mono)));
+                buffer.setSample (0, s, y);
+                buffer.setSample (1, s, y);
+                continue;
+            }
+
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                auto& f = speakerChannels[static_cast<size_t> (ch)];
+                float x = buffer.getSample (ch, s);
+
+                if (speakerMode == SpeakerMode::Phone)
+                    x = f.phoneLp.processSample (f.phonePeak.processSample (f.phoneHp.processSample (x)));
+                else if (speakerMode == SpeakerMode::Laptop)
+                    x = f.laptopLp.processSample (f.laptopPeak.processSample (f.laptopHp.processSample (x)));
+                else if (speakerMode == SpeakerMode::Car)
+                    x = f.carHigh.processSample (f.carLow.processSample (x));
+
+                buffer.setSample (ch, s, x);
+            }
         }
+    }
 
-        for (int ch = 0; ch < numChannels; ++ch)
+    // 4. Click-free fade on monitor mode switch
+    if (switchFade.isSmoothing())
+    {
+        for (int s = 0; s < numSamples; ++s)
         {
-            auto& f = speakerChannels[static_cast<size_t> (ch)];
-            float x = buffer.getSample (ch, s);
-
-            if (speakerMode == SpeakerMode::Phone)
-                x = f.phoneLp.processSample (f.phonePeak.processSample (f.phoneHp.processSample (x)));
-            else if (speakerMode == SpeakerMode::Laptop)
-                x = f.laptopLp.processSample (f.laptopPeak.processSample (f.laptopHp.processSample (x)));
-            else if (speakerMode == SpeakerMode::Car)
-                x = f.carHigh.processSample (f.carLow.processSample (x));
-
-            buffer.setSample (ch, s, x);
+            const float g = switchFade.getNextValue();
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.setSample (ch, s, buffer.getSample (ch, s) * g);
         }
     }
 }
@@ -211,15 +244,48 @@ void MonitorProcessor::analyzeMixBlock (const juce::AudioBuffer<float>& buffer,
     }
 }
 
+float MonitorProcessor::analyzePhaseCorrelation (const juce::AudioBuffer<float>& buffer) {
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0 || buffer.getNumChannels() < 2)
+        return 1.0f;
+
+    const auto* left  = buffer.getReadPointer (0);
+    const auto* right = buffer.getReadPointer (1);
+
+    for (int s = 0; s < numSamples; ++s)
+    {
+        const double l = static_cast<double> (left[s]);
+        const double r = static_cast<double> (right[s]);
+        smoothedLR += corrAlpha * (l * r - smoothedLR);
+        smoothedL2 += corrAlpha * (l * l - smoothedL2);
+        smoothedR2 += corrAlpha * (r * r - smoothedR2);
+    }
+
+    const double denom = std::sqrt (smoothedL2 * smoothedR2);
+    if (denom > 1e-10)
+        currentCorrelation = static_cast<float> (juce::jlimit (-1.0, 1.0, smoothedLR / denom));
+    else
+        currentCorrelation = 1.0f;
+
+    return currentCorrelation;
+}
+
 std::array<float, MonitorProcessor::kNumBands> MonitorProcessor::measureTrackBandProfile (
     const juce::AudioBuffer<float>& buffer,
-    double sampleRate)
+    double sampleRate,
+    int startSample,
+    int numSamplesToMeasure)
 {
     std::array<float, kNumBands> profile { 0.0f, 0.0f, 0.0f, 0.0f };
-    const int numSamples  = buffer.getNumSamples();
-    const int numChannels = juce::jmin (2, buffer.getNumChannels());
-    if (numSamples <= 0 || numChannels <= 0)
+    const int totalSamples = buffer.getNumSamples();
+    const int numChannels  = juce::jmin (2, buffer.getNumChannels());
+    if (totalSamples <= 0 || numChannels <= 0)
         return profile;
+
+    const int begin = juce::jlimit (0, totalSamples - 1, startSample);
+    const int end   = (numSamplesToMeasure > 0)
+                          ? juce::jlimit (begin + 1, totalSamples, begin + numSamplesToMeasure)
+                          : totalSamples;
 
     FourBandSplitter splitter;
     splitter.prepare (sampleRate, 512);
@@ -227,7 +293,7 @@ std::array<float, MonitorProcessor::kNumBands> MonitorProcessor::measureTrackBan
     std::array<double, kNumBands> sumEnergy { 0.0, 0.0, 0.0, 0.0 };
     std::array<float, kNumBands> bands {};
 
-    for (int s = 0; s < numSamples; ++s)
+    for (int s = begin; s < end; ++s)
     {
         for (int ch = 0; ch < numChannels; ++ch)
         {

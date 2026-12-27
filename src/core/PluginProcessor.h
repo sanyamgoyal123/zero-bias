@@ -67,10 +67,14 @@ public:
     float getRefLufs() const { return refLufsAtomic.load(); }
     float getAppliedMatchDb() const { return appliedMatchDbAtomic.load(); }
     void seekToNormalizedPosition (float normPos) { seekRequestAtomic.store (juce::jlimit (0.0f, 1.0f, normPos)); }
-    void setLoopRegion (float startNorm, float endNorm);
     void clearLoopRegion();
     int getTrackVersion() const { return trackVersionAtomic.load(); }
     float getBandDeltaDb (int bandIndex) const;
+    float getMixPeakDb() const { return mixPeakDbAtomic.load(); }
+    float getPhaseCorrelation() const { return phaseCorrelationAtomic.load(); }
+    void setLoopRegion (float startNorm, float endNorm, bool recomputeMetrics = true);
+    void recomputeSlotMetrics (int slotIndex);
+    bool isMixClipping() const { return mixClippedAtomic.load(); }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -84,6 +88,8 @@ private:
         int playhead = 0;
         float loopStartNorm = 0.0f;
         float loopEndNorm = 0.0f;
+        float activeLufs = -70.0f;
+        std::array<float, MonitorProcessor::kNumBands> activeBandRelativeDb { 0.0f, 0.0f, 0.0f, 0.0f };
     };
 
     ABSwitcher abSwitcher;
@@ -115,6 +121,12 @@ private:
     MonitorProcessor monitorProcessor;
     std::array<float, MonitorProcessor::kNumBands> lastMixBandDb { 0.0f, 0.0f, 0.0f, 0.0f };
     std::array<std::atomic<float>, MonitorProcessor::kNumBands> bandDeltaDbAtomics {};
+
+    float smoothedMixPeakLinear = 0.0f;
+    std::atomic<float> mixPeakDbAtomic { -70.0f };
+    std::atomic<float> phaseCorrelationAtomic { 1.0f };
+    int clipHoldSamples = 0;
+    std::atomic<bool> mixClippedAtomic { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

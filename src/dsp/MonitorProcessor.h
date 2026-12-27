@@ -24,9 +24,14 @@ public:
     void analyzeMixBlock (const juce::AudioBuffer<float>& buffer,
                           std::array<float, kNumBands>& outRelativeDb);
 
-    // Offline helper: computes 4-band tonal profile of a loaded reference track
+    // Real-time safe: returns smoothed stereo phase correlation (-1.0 to +1.0)
+    float analyzePhaseCorrelation (const juce::AudioBuffer<float>& buffer);
+
+    // Offline helper: computes 4-band tonal profile of a track or loop slice
     static std::array<float, kNumBands> measureTrackBandProfile (const juce::AudioBuffer<float>& buffer,
-                                                                 double sampleRate);
+                                                                double sampleRate,
+                                                                int startSample = 0,
+                                                                int numSamplesToMeasure = -1);
 
 private:
     struct FourBandSplitter {
@@ -57,4 +62,13 @@ private:
 
     std::array<double, kNumBands> smoothedBandEnergy { 0.0, 0.0, 0.0, 0.0 };
     double analyzerAlpha = 0.001;
+
+    BandSolo lastBandSolo       = BandSolo::Off;
+    StereoMode lastStereoMode   = StereoMode::Stereo;
+    SpeakerMode lastSpeakerMode = SpeakerMode::Studio;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> switchFade;
+
+    double corrAlpha = 0.001;
+    double smoothedLR = 0.0, smoothedL2 = 0.0, smoothedR2 = 0.0;
+    float currentCorrelation = 1.0f;
 };

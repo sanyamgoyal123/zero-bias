@@ -2,10 +2,12 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <cmath>
+#include <string_view>
 
 #include "dsp/LufsMeter.h"
 #include "dsp/ABSwitcher.h"
 #include "dsp/MonitorProcessor.h"
+#include "core/ParameterIDs.h"
 
 namespace
 {
@@ -171,4 +173,59 @@ TEST_CASE ("MonitorProcessor 4-band profile isolates sub vs high sine waves", "[
     // 60 Hz energy should dominate Band 0 (Sub); 8 kHz should dominate Band 3 (High)
     REQUIRE (subProf[0]  > subProf[3] + 20.0f);
     REQUIRE (highProf[3] > highProf[0] + 20.0f);
+}
+TEST_CASE ("Loop-aware LUFS measures only the selected slice", "[lufs]")
+{
+    constexpr double sr = 48000.0;
+    const int twoSec = static_cast<int> (sr * 2.0);
+    juce::AudioBuffer<float> buf (2, twoSec * 2);
+
+    // First 2s: quiet (-20 dB), Second 2s: loud (-6 dB)
+    auto quiet = makeStereoSine (sr, 1000.0, 0.1f, twoSec);
+    auto loud  = makeStereoSine (sr, 1000.0, 0.5f, twoSec);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        buf.copyFrom (ch, 0,      quiet, ch, 0, twoSec);
+        buf.copyFrom (ch, twoSec, loud,  ch, 0, twoSec);
+    }
+
+    const float quietLufs = LufsMeter::measureIntegratedLufs (buf, sr, 0, twoSec);
+    const float loudLufs  = LufsMeter::measureIntegratedLufs (buf, sr, twoSec, twoSec);
+
+    // 0.5 vs 0.1 amplitude = ~13.98 dB difference
+    REQUIRE_THAT (loudLufs - quietLufs, Catch::Matchers::WithinAbs (13.98, 0.3));
+}
+
+TEST_CASE ("MonitorProcessor phase correlation detects in-phase vs anti-phase", "[monitor]")
+{
+    MonitorProcessor mon;
+    mon.prepare (48000.0, 512);
+
+    auto inPhase = makeStereoSine (48000.0, 440.0, 0.5f, 48000);
+    REQUIRE (mon.analyzePhaseCorrelation (inPhase) > 0.95f);
+
+    mon.reset();
+    juce::AudioBuffer<float> antiPhase (2, 48000);
+    for (int i = 0; i < 48000; ++i)
+    {
+        const float s = 0.5f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * i / 48000.0));
+        antiPhase.setSample (0, i,  s);
+        antiPhase.setSample (1, i, -s);
+    }
+    REQUIRE (mon.analyzePhaseCorrelation (antiPhase) < -0.95f);
+}
+
+TEST_CASE ("Locked Parameter and State IDs remain unchanged", "[compat]")
+{
+    REQUIRE (std::string_view (ParamIDs::listenB)     == "listen_b");
+    REQUIRE (std::string_view (ParamIDs::autoMatch)   == "auto_match");
+    REQUIRE (std::string_view (ParamIDs::dawSync)     == "daw_sync");
+    REQUIRE (std::string_view (ParamIDs::bandSolo)    == "band_solo");
+    REQUIRE (std::string_view (ParamIDs::stereoMode)  == "stereo_mode");
+    REQUIRE (std::string_view (ParamIDs::speakerMode) == "speaker_mode");
+    REQUIRE (std::string_view (ParamIDs::refTrim)     == "ref_trim");
+
+    REQUIRE (std::string_view (StateIDs::root)          == "ZeroBiasState");
+    REQUIRE (std::string_view (StateIDs::schemaVersion) == "schemaVersion");
 }

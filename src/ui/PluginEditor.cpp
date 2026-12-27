@@ -1,4 +1,5 @@
 #include "ui/PluginEditor.h"
+#include "core/ParameterIDs.h"
 #include <cmath>
 
 namespace
@@ -70,18 +71,18 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
     };
     addAndMakeVisible (abButton);
     abAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        audioProcessor.apvts, "listen_b", abButton);
+        audioProcessor.apvts, ParamIDs::listenB, abButton);
 
     autoMatchToggle.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff22c55e));
     addAndMakeVisible (autoMatchToggle);
     autoMatchAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        audioProcessor.apvts, "auto_match", autoMatchToggle);
+        audioProcessor.apvts, ParamIDs::autoMatch, autoMatchToggle);
 
     dawSyncToggle.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff38bdf8));
     dawSyncToggle.onClick = [this] { updateLabels(); };
     addAndMakeVisible (dawSyncToggle);
     dawSyncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        audioProcessor.apvts, "daw_sync", dawSyncToggle);
+        audioProcessor.apvts, ParamIDs::dawSync, dawSyncToggle);
     
     for (int i = 0; i < 4; ++i)
     {
@@ -90,9 +91,9 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
         btn.setComponentID ("band_solo_btn");
         btn.onClick = [this, i]
         {
-            const int current = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("band_solo")->load());
+            const int current = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::bandSolo)->load());
             const int next = (current == i + 1) ? 0 : (i + 1);
-            if (auto* param = audioProcessor.apvts.getParameter ("band_solo"))
+            if (auto* param = audioProcessor.apvts.getParameter (ParamIDs::bandSolo))
                 param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (next)));
             syncMonitorButtonsFromParams();
             repaint();
@@ -108,7 +109,7 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
         btn.setComponentID ("monitor_pill_btn");
         btn.onClick = [this, i]
         {
-            if (auto* param = audioProcessor.apvts.getParameter ("stereo_mode"))
+            if (auto* param = audioProcessor.apvts.getParameter (ParamIDs::stereoMode))
                 param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (i)));
             syncMonitorButtonsFromParams();
             repaint();
@@ -124,13 +125,34 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
         btn.setComponentID ("monitor_pill_btn");
         btn.onClick = [this, i]
         {
-            if (auto* param = audioProcessor.apvts.getParameter ("speaker_mode"))
+            if (auto* param = audioProcessor.apvts.getParameter (ParamIDs::speakerMode))
                 param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (i)));
             syncMonitorButtonsFromParams();
             repaint();
         };
         addAndMakeVisible (btn);
     }
+
+    resetMonitorButton.setComponentID ("reset_mon_btn");
+    resetMonitorButton.setTooltip ("Reset Band Solo, Monitor Matrix, and Speaker Emulation");
+    resetMonitorButton.onClick = [this]
+    {
+        for (const auto* id : { ParamIDs::bandSolo, ParamIDs::stereoMode, ParamIDs::speakerMode })
+            if (auto* param = audioProcessor.apvts.getParameter (id))
+                param->setValueNotifyingHost (0.0f);
+
+        syncMonitorButtonsFromParams();
+        repaint();
+    };
+    addAndMakeVisible (resetMonitorButton);
+
+    refTrimSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    refTrimSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    refTrimSlider.setDoubleClickReturnValue (true, 0.0);
+    refTrimSlider.setTooltip ("Manual Reference Trim (-12 to +12 dB, double-click to reset)");
+    addAndMakeVisible (refTrimSlider);
+    refTrimAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, ParamIDs::refTrim, refTrimSlider);
 
     syncMonitorButtonsFromParams();
 
@@ -146,20 +168,18 @@ ZeroBiasAudioProcessorEditor::~ZeroBiasAudioProcessorEditor()
 
 void ZeroBiasAudioProcessorEditor::updateWindowSize()
 {
-    const int vis = audioProcessor.getVisibleSlots();
-    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
-    const int desiredHeight = cardsBottom + 456;
-
+    const int desiredHeight = getCardsBottomY() + 456;
     if (getWidth() != kWidth || getHeight() != desiredHeight)
         setSize (kWidth, desiredHeight);
 }
 
 juce::Rectangle<int> ZeroBiasAudioProcessorEditor::getSlotBounds (int slotIndex) const
 {
-    const int y = kCardsTopY + slotIndex * (kCardHeight + kCardGap);
-    return { 24, y, getWidth() - 48, kCardHeight };
+    int y = kCardsTopY;
+    for (int i = 0; i < slotIndex; ++i)
+        y += getSlotHeight (i) + kCardGap;
+    return { 24, y, getWidth() - 48, getSlotHeight (slotIndex) };
 }
-
 int ZeroBiasAudioProcessorEditor::getSlotIndexAt (juce::Point<int> pt) const
 {
     const int vis = audioProcessor.getVisibleSlots();
@@ -214,12 +234,12 @@ void ZeroBiasAudioProcessorEditor::drawHeader (juce::Graphics& g)
     g.drawFittedText ("ZeroBias", juce::Rectangle<int> (24, 14, 110, 30),
                       juce::Justification::centredLeft, 1);
 
-    auto badge = juce::Rectangle<float> (120.0f, 20.0f, 36.0f, 18.0f);
+    auto badge = juce::Rectangle<float> (120.0f, 20.0f, 42.0f, 18.0f);
     g.setColour (juce::Colour (0xff1e2433));
     g.fillRoundedRectangle (badge, 4.0f);
     g.setColour (juce::Colour (0xff64748b));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    g.drawFittedText ("v1.1.0", badge.toNearestInt(), juce::Justification::centred, 1);
+    g.drawFittedText ("v1.1.5", badge.toNearestInt(), juce::Justification::centred, 1);
 }
 
 void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool isActive)
@@ -252,6 +272,9 @@ void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool 
     }
 
     if (! isLoaded)
+        return;
+    
+    if (! isActive)
         return;
 
     const auto& peaks = cachedPeaks[static_cast<size_t> (s)];
@@ -320,11 +343,9 @@ void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool 
     g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
                 playheadX, static_cast<float> (waveArea.getBottom()), 1.8f);
 }
-
 void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
 {
-    const int vis = audioProcessor.getVisibleSlots();
-    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
+    const int cardsBottom = getCardsBottomY();
     auto meterBox = juce::Rectangle<int> (24, cardsBottom + 14, getWidth() - 48, 76);
 
     g.setColour (juce::Colour (0xff131722));
@@ -349,9 +370,21 @@ void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
     g.drawVerticalLine (col1.getRight(), static_cast<float> (col1.getY() + 12), static_cast<float> (col1.getBottom() - 12));
     g.drawVerticalLine (col2.getRight(), static_cast<float> (col2.getY() + 12), static_cast<float> (col2.getBottom() - 12));
 
+    auto col1Header = col1.removeFromTop (24).reduced (10, 0);
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (juce::Colour (0xff6b7280));
-    g.drawFittedText ("MY MIX (LUFS)",    col1.removeFromTop (24), juce::Justification::centredBottom, 1);
+    g.drawFittedText ("MY MIX (LUFS)", col1Header, juce::Justification::bottomLeft, 1);
+
+    const float mixPeakDb = audioProcessor.getMixPeakDb();
+    const bool isClipping = audioProcessor.isMixClipping();
+    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 10.0f, juce::Font::bold));
+    g.setColour (isClipping ? juce::Colour (0xfff43f5e) : juce::Colour (0xff94a3b8));
+    const juce::String peakStr = (mixPeakDb <= -65.0f) ? "PK --"
+                                 : (isClipping ? "CLIP" : "PK " + juce::String (mixPeakDb, 1));
+    g.drawFittedText (peakStr, col1Header, juce::Justification::bottomRight, 1);
+
+    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    g.setColour (juce::Colour (0xff6b7280));
     g.drawFittedText ("REFERENCE (LUFS)", col2.removeFromTop (24), juce::Justification::centredBottom, 1);
     g.drawFittedText ("AUTO OFFSET",      col3.removeFromTop (24), juce::Justification::centredBottom, 1);
 
@@ -386,9 +419,9 @@ void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
 
 void ZeroBiasAudioProcessorEditor::syncMonitorButtonsFromParams()
 {
-    const int bandSolo    = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("band_solo")->load());
-    const int stereoMode  = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("stereo_mode")->load());
-    const int speakerMode = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("speaker_mode")->load());
+    const int bandSolo    = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::bandSolo)->load());
+    const int stereoMode  = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::stereoMode)->load());
+    const int speakerMode = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::speakerMode)->load());
 
     for (int i = 0; i < 4; ++i)
         bandSoloButtons[static_cast<size_t> (i)].setToggleState (bandSolo == i + 1, juce::dontSendNotification);
@@ -398,13 +431,15 @@ void ZeroBiasAudioProcessorEditor::syncMonitorButtonsFromParams()
 
     for (int i = 0; i < 4; ++i)
         speakerButtons[static_cast<size_t> (i)].setToggleState (speakerMode == i, juce::dontSendNotification);
+    
+    const bool anyFilterActive = (bandSolo != 0 || stereoMode != 0 || speakerMode != 0);
+    resetMonitorButton.setVisible (anyFilterActive);
 }
 
 void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
 {
-    const int vis = audioProcessor.getVisibleSlots();
-    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
-    auto box = juce::Rectangle<int> (24, cardsBottom + 102, getWidth() - 48, 146);
+    const int cardsBottom = getCardsBottomY();
+    auto box = juce::Rectangle<int> (24, cardsBottom + 102, getWidth() - 48, 226);
 
     g.setColour (juce::Colour (0xff131722));
     g.fillRoundedRectangle (box.toFloat(), 10.0f);
@@ -420,10 +455,10 @@ void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
     const std::array<juce::String, 4> titles { "SUB", "LOW-MID", "MID", "HIGH" };
     const std::array<juce::String, 4> ranges { "< 120 Hz", "120 - 500 Hz", "500 Hz - 4 kHz", "> 4 kHz" };
 
-    const int activeBand = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("band_solo")->load());
+    const int activeBand = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::bandSolo)->load());
     const bool hasRef    = audioProcessor.hasReferenceLoaded();
 
-    auto inner = box.reduced (12, 10).withTrimmedTop (22);
+    auto inner = box.withHeight (146).reduced (12, 10).withTrimmedTop (22);
     const int gap = 10;
     const int cardW = (inner.getWidth() - gap * 3) / 4;
 
@@ -499,27 +534,64 @@ void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
 
 void ZeroBiasAudioProcessorEditor::drawMonitorStrip (juce::Graphics& g)
 {
-    const int vis = audioProcessor.getVisibleSlots();
-    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
-    auto box = juce::Rectangle<int> (24, cardsBottom + 260, getWidth() - 48, 68);
+    const int cardsBottom = getCardsBottomY();
+    auto box = juce::Rectangle<int> (24, cardsBottom + 254, getWidth() - 48, 74);
 
-    g.setColour (juce::Colour (0xff131722));
-    g.fillRoundedRectangle (box.toFloat(), 10.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
-    g.drawRoundedRectangle (box.toFloat().reduced (0.5f), 10.0f, 1.0f);
+    // Subtle horizontal divider inside the unified Monitoring card
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.drawHorizontalLine (box.getY(),
+                          static_cast<float> (box.getX() + 12),
+                          static_cast<float> (box.getRight() - 12));
 
     const int splitX = box.getX() + 236;
-    g.setColour (juce::Colours::white.withAlpha (0.06f));
-    g.drawVerticalLine (splitX, static_cast<float> (box.getY() + 12), static_cast<float> (box.getBottom() - 12));
+    g.drawVerticalLine (splitX,
+                        static_cast<float> (box.getY() + 12),
+                        static_cast<float> (box.getBottom() - 12));
 
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.setColour (juce::Colour (0xff6b7280));
     g.drawFittedText ("MONITOR MATRIX",
-                      juce::Rectangle<int> (box.getX() + 12, box.getY() + 8, 200, 14),
+                      juce::Rectangle<int> (box.getX() + 12, box.getY() + 10, 200, 14),
                       juce::Justification::centredLeft, 1);
     g.drawFittedText ("SPEAKER EMULATION",
-                      juce::Rectangle<int> (splitX + 12, box.getY() + 8, 220, 14),
+                      juce::Rectangle<int> (splitX + 12, box.getY() + 10, 220, 14),
                       juce::Justification::centredLeft, 1);
+
+    // Phase Correlation bar (-1.0 to +1.0)
+    const float corr = audioProcessor.getPhaseCorrelation();
+    const float corrNorm = juce::jlimit (0.0f, 1.0f, (corr + 1.0f) * 0.5f);
+    auto corrTrack = juce::Rectangle<float> (static_cast<float> (box.getX() + 132),
+                                             static_cast<float> (box.getY() + 14), 92.0f, 6.0f);
+    g.setColour (juce::Colour (0xff222836));
+    g.fillRoundedRectangle (corrTrack, 3.0f);
+
+    const auto corrCol = (corr < -0.15f) ? juce::Colour (0xfff43f5e)
+                       : (corr <  0.20f) ? juce::Colour (0xfff59e0b)
+                                         : juce::Colour (0xff22c55e);
+    const float corrCenterX = corrTrack.getCentreX();
+    const float corrDotX = corrTrack.getX() + corrNorm * corrTrack.getWidth();
+    const float fillX = std::min (corrCenterX, corrDotX);
+    const float fillW = std::abs (corrDotX - corrCenterX);
+    if (fillW > 1.0f)
+    {
+        g.setColour (corrCol);
+        g.fillRoundedRectangle (fillX, corrTrack.getY(), fillW, corrTrack.getHeight(), 3.0f);
+    }
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.drawLine (corrCenterX, corrTrack.getY() - 1.5f, corrCenterX, corrTrack.getBottom() + 1.5f, 1.0f);
+
+    // Reference Trim label & live dB readout in toggle row
+    const float trimDb = audioProcessor.apvts.getRawParameterValue (ParamIDs::refTrim)->load();
+    auto trimArea = juce::Rectangle<int> (174, cardsBottom + 340, 272, 24);
+    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    g.setColour (juce::Colour (0xff9aa3b2));
+    g.drawFittedText ("REF TRIM", trimArea.removeFromLeft (60), juce::Justification::centredRight, 1);
+
+    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.0f, juce::Font::bold));
+    g.setColour (std::abs (trimDb) > 0.05f ? juce::Colour (0xff38bdf8) : juce::Colour (0xff6b7280));
+    const juce::String trimStr = (std::abs (trimDb) < 0.05f ? "0.0 dB"
+                                  : (trimDb > 0.0f ? "+" : "") + juce::String (trimDb, 1) + " dB");
+    g.drawFittedText (trimStr, trimArea.removeFromRight (56), juce::Justification::centredLeft, 1);
 }
 
 bool ZeroBiasAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
@@ -602,8 +674,10 @@ void ZeroBiasAudioProcessorEditor::resized()
             continue;
         }
 
+        const bool isActive = (i == audioProcessor.getActiveSlot());
         auto dropArea = getSlotBounds (i);
-        auto topBar = dropArea.reduced (8, 5).removeFromTop (20);
+        auto topBar = isActive ? dropArea.reduced (8, 5).removeFromTop (20)
+                               : dropArea.reduced (8, 8);
 
         removeButtons[static_cast<size_t> (i)].setBounds (topBar.removeFromRight (20));
         topBar.removeFromRight (4);
@@ -611,15 +685,18 @@ void ZeroBiasAudioProcessorEditor::resized()
 
         const bool isLoaded = audioProcessor.isSlotLoaded (i);
         fileLabels[static_cast<size_t> (i)].setVisible (true);
-        fileLabels[static_cast<size_t> (i)].setBounds (isLoaded
-            ? dropArea.reduced (12, 5).withTrimmedRight (145)
-            : dropArea.reduced (12, 5));
+        fileLabels[static_cast<size_t> (i)].setBounds (
+            isActive ? (isLoaded ? dropArea.reduced (12, 5).withTrimmedRight (145)
+                                 : dropArea.reduced (12, 5))
+                     : dropArea.reduced (12, 4).withTrimmedRight (36));
     }
 
-    const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
+    const int cardsBottom = getCardsBottomY();
 
-    // 1. Band Solo buttons inside the 4 cards
+    // 1. Band Solo buttons inside the 4 cards + Reset Monitor button
     auto bandBox   = juce::Rectangle<int> (24, cardsBottom + 102, getWidth() - 48, 146);
+    resetMonitorButton.setBounds (bandBox.getRight() - 88, bandBox.getY() + 6, 76, 18);
+
     auto bandInner = bandBox.reduced (12, 10).withTrimmedTop (22);
     const int bandGap = 10;
     const int bandW   = (bandInner.getWidth() - bandGap * 3) / 4;
@@ -644,10 +721,11 @@ void ZeroBiasAudioProcessorEditor::resized()
     for (int i = 0; i < 4; ++i)
         speakerButtons[static_cast<size_t> (i)].setBounds (splitX + 12 + i * (spkW + 6), pillY, spkW, pillH);
 
-    // 3. Bottom Toggles & A/B Switch
+    // 3. Bottom Toggles, Ref Trim & A/B Switch
     auto toggleRow = juce::Rectangle<int> (24, cardsBottom + 340, getWidth() - 48, 24);
     autoMatchToggle.setBounds (toggleRow.removeFromLeft (140));
     dawSyncToggle.setBounds (toggleRow.removeFromRight (136));
+    refTrimSlider.setBounds (240, cardsBottom + 340, 144, 24);
 
     abButton.setBounds (24, cardsBottom + 378, getWidth() - 48, 56);
 }
@@ -682,14 +760,15 @@ void ZeroBiasAudioProcessorEditor::updateLabels()
         auto& lbl = fileLabels[static_cast<size_t> (i)];
         if (isLoaded)
         {
-            lbl.setJustificationType (juce::Justification::topLeft);
+            lbl.setJustificationType (isActive ? juce::Justification::topLeft
+                                               : juce::Justification::centredLeft);
             lbl.setFont (juce::FontOptions (12.0f, juce::Font::bold));
             lbl.setText (audioProcessor.getLoadedFileName (i), juce::dontSendNotification);
         }
         else
         {
             lbl.setJustificationType (juce::Justification::centred);
-            lbl.setFont (juce::FontOptions (14.0f));
+            lbl.setFont (juce::FontOptions (isActive ? 14.0f : 12.0f));
             lbl.setText ("Click or drop WAV / MP3 / FLAC reference track here", juce::dontSendNotification);
         }
     }
@@ -733,9 +812,25 @@ void ZeroBiasAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
         return;
 
     if (std::abs (e.x - dragStartX) > 8)
-        audioProcessor.setLoopRegion (xToNorm (dragSlotIndex, dragStartX), xToNorm (dragSlotIndex, e.x));
+    {
+        isDraggingLoop = true;
+        audioProcessor.setLoopRegion (xToNorm (dragSlotIndex, dragStartX),
+                                      xToNorm (dragSlotIndex, e.x),
+                                      false);
+    }
     else
+    {
         audioProcessor.seekToNormalizedPosition (xToNorm (dragSlotIndex, e.x));
+    }
+}
+
+void ZeroBiasAudioProcessorEditor::mouseUp (const juce::MouseEvent&)
+{
+    if (isDraggingLoop && dragSlotIndex >= 0)
+        audioProcessor.recomputeSlotMetrics (dragSlotIndex);
+
+    isDraggingLoop = false;
+    dragSlotIndex = -1;
 }
 
 void ZeroBiasAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
@@ -746,4 +841,18 @@ void ZeroBiasAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
         audioProcessor.selectSlot (idx);
         audioProcessor.clearLoopRegion();
     }
+}
+
+int ZeroBiasAudioProcessorEditor::getSlotHeight (int slotIndex) const
+{
+    return (slotIndex == audioProcessor.getActiveSlot()) ? kActiveCardHeight : kCompactCardHeight;
+}
+
+int ZeroBiasAudioProcessorEditor::getCardsBottomY() const
+{
+    const int vis = audioProcessor.getVisibleSlots();
+    int y = kCardsTopY;
+    for (int i = 0; i < vis; ++i)
+        y += getSlotHeight (i) + (i < vis - 1 ? kCardGap : 0);
+    return y;
 }

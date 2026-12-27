@@ -164,6 +164,18 @@ public:
             return;
         }
 
+        if (button.getComponentID() == "reset_mon_btn")
+        {
+            auto bg = isDown ? juce::Colour (0xfff59e0b).withAlpha (0.35f)
+                             : (isHighlighted ? juce::Colour (0xfff59e0b).withAlpha (0.25f)
+                                              : juce::Colour (0xfff59e0b).withAlpha (0.14f));
+            g.setColour (bg);
+            g.fillRoundedRectangle (bounds, 4.0f);
+            g.setColour (juce::Colour (0xfff59e0b).withAlpha (0.85f));
+            g.drawRoundedRectangle (bounds.reduced (0.5f), 4.0f, 1.0f);
+            return;
+        }
+
         if (button.getComponentID() == "band_solo_btn" || button.getComponentID() == "monitor_pill_btn")
         {
             const bool isOn = button.getToggleState();
@@ -231,9 +243,45 @@ public:
             return;
         }
 
+        if (button.getComponentID() == "reset_mon_btn")
+        {
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.setColour (juce::Colour (0xfffbbf24));
+            g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
+                              juce::Justification::centred, 1);
+            return;
+        }
+
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xffd1d5db));
         g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
                           juce::Justification::centred, 1);
+    }
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
+                           float sliderPos, float, float,
+                           juce::Slider::SliderStyle, juce::Slider& slider) override
+    {
+        const float trackY = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
+        const float trackH = 4.0f;
+        auto track = juce::Rectangle<float> (static_cast<float> (x), trackY - trackH * 0.5f,
+                                            static_cast<float> (width), trackH);
+        g.setColour (juce::Colour (0xff222836));
+        g.fillRoundedRectangle (track, 2.0f);
+        // Center 0 dB tick
+        const float centerX = track.getCentreX();
+        g.setColour (juce::Colours::white.withAlpha (0.30f));
+        g.drawLine (centerX, track.getY() - 3.0f, centerX, track.getBottom() + 3.0f, 1.0f);
+        // Active fill from center to thumb
+        const float fillX = std::min (centerX, sliderPos);
+        const float fillW = std::abs (sliderPos - centerX);
+        if (fillW > 1.0f)
+        {
+            g.setColour (juce::Colour (0xff38bdf8));
+            g.fillRoundedRectangle (fillX, track.getY(), fillW, trackH, 2.0f);
+        }
+        // Thumb
+        const float thumbR = slider.isMouseOverOrDragging() ? 6.0f : 5.0f;
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (sliderPos - thumbR, trackY - thumbR, thumbR * 2.0f, thumbR * 2.0f);
     }
 };

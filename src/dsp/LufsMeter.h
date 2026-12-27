@@ -11,9 +11,10 @@ public:
     // Real-time safe: updates rolling short-term loudness of live DAW audio
     float processBlock (const juce::AudioBuffer<float>& buffer);
 
-    // Offline helper: measures overall integrated LUFS of a loaded reference track
     static float measureIntegratedLufs (const juce::AudioBuffer<float>& buffer,
-                                        double sampleRate);
+                                        double sampleRate,
+                                        int startSample = 0,
+                                        int numSamplesToMeasure = -1);
 
 private:
     struct KWeightChannel {

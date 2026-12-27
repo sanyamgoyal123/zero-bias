@@ -72,11 +72,18 @@ float LufsMeter::processBlock (const juce::AudioBuffer<float>& buffer) {
 }
 
 float LufsMeter::measureIntegratedLufs (const juce::AudioBuffer<float>& buffer,
-                                        double sampleRate) {
-    const int numSamples  = buffer.getNumSamples();
-    const int numChannels = juce::jmin (2, buffer.getNumChannels());
-    if (numSamples <= 0 || numChannels <= 0)
+                                        double sampleRate,
+                                        int startSample,
+                                        int numSamplesToMeasure) {
+    const int totalSamples = buffer.getNumSamples();
+    const int numChannels  = juce::jmin (2, buffer.getNumChannels());
+    if (totalSamples <= 0 || numChannels <= 0)
         return -14.0f;
+
+    const int begin = juce::jlimit (0, totalSamples - 1, startSample);
+    const int end   = (numSamplesToMeasure > 0)
+                          ? juce::jlimit (begin + 1, totalSamples, begin + numSamplesToMeasure)
+                          : totalSamples;
 
     std::array<KWeightChannel, 2> filters;
     for (auto& f : filters)
@@ -87,9 +94,9 @@ float LufsMeter::measureIntegratedLufs (const juce::AudioBuffer<float>& buffer,
     double gatedEnergySum = 0.0;
     int validBlocks = 0;
 
-    for (int start = 0; start < numSamples; start += blockSize)
+    for (int start = begin; start < end; start += blockSize)
     {
-        const int len = juce::jmin (blockSize, numSamples - start);
+        const int len = juce::jmin (blockSize, end - start);
         double blockEnergy = 0.0;
 
         for (int s = 0; s < len; ++s)
