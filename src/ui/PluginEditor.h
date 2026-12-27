@@ -38,6 +38,7 @@ private:
     void timerCallback() override;
     void openFileChooserForSlot (int slotIndex);
     void openSettingsModal();
+    void toggleBlindMode();
     void updateLabels();
     void updateWindowSize();
     void drawHeader (juce::Graphics& g);
@@ -56,6 +57,7 @@ private:
     ZeroBiasAudioProcessor& audioProcessor;
     ZeroBiasLookAndFeel customLookAndFeel;
 
+    juce::TextButton blindButton { "BLIND" };
     juce::TextButton settingsButton;
     juce::TextButton addSlotButton;
     juce::TextButton abButton;
@@ -83,6 +85,10 @@ private:
     int dragSlotIndex = -1;
     int dragStartX = 0;
     bool isDraggingLoop = false;
+    bool isBlindMode = false;
+    bool blindSwapped = false;
+    juce::String revealBannerText;
+    int revealBannerTicks = 0;
     std::array<std::vector<float>, ZeroBiasAudioProcessor::kNumSlots> cachedPeaks;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessorEditor)

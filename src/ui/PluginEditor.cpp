@@ -30,6 +30,11 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
 {
     setLookAndFeel (&customLookAndFeel);
 
+    blindButton.setComponentID ("blind_btn");
+    blindButton.setTooltip ("Hide visuals and randomize A/B into neutral X/Y");
+    blindButton.onClick = [this] { toggleBlindMode(); };
+    addAndMakeVisible (blindButton);
+
     settingsButton.setComponentID ("settings_btn");
     settingsButton.setTooltip ("User Settings (settings.xml)");
     settingsButton.onClick = [this] { openSettingsModal(); };
@@ -208,6 +213,41 @@ void ZeroBiasAudioProcessorEditor::openSettingsModal()
     settingsModal->toFront (true);
 }
 
+void ZeroBiasAudioProcessorEditor::toggleBlindMode()
+{
+    if (! isBlindMode)
+    {
+        if (! audioProcessor.hasReferenceLoaded())
+            return;
+
+        isBlindMode  = true;
+        blindSwapped = juce::Random::getSystemRandom().nextBool();
+        revealBannerText.clear();
+        revealBannerTicks = 0;
+
+        blindButton.setButtonText ("REVEAL");
+        blindButton.setToggleState (true, juce::dontSendNotification);
+        abButton.getProperties().set ("blindMode", true);
+        abButton.getProperties().set ("blindSwapped", blindSwapped);
+
+        audioProcessor.setRefPlaying (true);
+    }
+    else
+    {
+        isBlindMode = false;
+        blindButton.setButtonText ("BLIND");
+        blindButton.setToggleState (false, juce::dontSendNotification);
+        abButton.getProperties().set ("blindMode", false);
+
+        revealBannerText  = blindSwapped ? "REVEAL:  X = Reference  |  Y = My Mix"
+                                         : "REVEAL:  X = My Mix  |  Y = Reference";
+        revealBannerTicks = 120; // ~4 seconds at 30 Hz
+    }
+
+    updateLabels();
+    repaint();
+}
+
 void ZeroBiasAudioProcessorEditor::updateWindowSize()
 {
     const int desiredHeight = getCardsBottomY() + 456;
@@ -233,6 +273,12 @@ int ZeroBiasAudioProcessorEditor::getSlotIndexAt (juce::Point<int> pt) const
 
 void ZeroBiasAudioProcessorEditor::timerCallback()
 {
+    if (isBlindMode && ! audioProcessor.hasReferenceLoaded())
+        toggleBlindMode();
+
+    if (revealBannerTicks > 0 && --revealBannerTicks == 0)
+        revealBannerText.clear();
+    
     const int ver = audioProcessor.getTrackVersion();
     if (ver != lastTrackVersion)
     {
@@ -282,6 +328,18 @@ void ZeroBiasAudioProcessorEditor::drawHeader (juce::Graphics& g)
     g.setColour (juce::Colour (0xff64748b));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawFittedText ("v2.0.0", badge.toNearestInt(), juce::Justification::centred, 1);
+
+    if (revealBannerText.isNotEmpty())
+    {
+        auto banner = juce::Rectangle<float> (174.0f, 16.0f, 304.0f, 24.0f);
+        g.setColour (juce::Colour (0xff4f46e5).withAlpha (0.22f));
+        g.fillRoundedRectangle (banner, 6.0f);
+        g.setColour (juce::Colour (0xff818cf8).withAlpha (0.85f));
+        g.drawRoundedRectangle (banner.reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.drawFittedText (revealBannerText, banner.toNearestInt(), juce::Justification::centred, 1);
+    }
 }
 
 void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool isActive)
@@ -313,10 +371,16 @@ void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool 
         g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.0f);
     }
 
-    if (! isLoaded)
+    if (isBlindMode)
+    {
+        g.setColour (juce::Colour (0xff818cf8).withAlpha (isActive ? 0.85f : 0.35f));
+        g.setFont (juce::FontOptions (isActive ? 13.0f : 11.0f, juce::Font::bold));
+        g.drawFittedText (isActive ? "BLIND MODE ACTIVE  -  TRUST YOUR EARS" : "HIDDEN",
+                          dropArea, juce::Justification::centred, 1);
         return;
-    
-    if (! isActive)
+    }
+
+    if (! isLoaded || ! isActive)
         return;
 
     const auto& peaks = cachedPeaks[static_cast<size_t> (s)];
@@ -395,10 +459,10 @@ void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.07f));
     g.drawRoundedRectangle (meterBox.toFloat().reduced (0.5f), 10.0f, 1.0f);
 
-    const float mixLufs = audioProcessor.getMixLufs();
-    const float refLufs = audioProcessor.getRefLufs();
-    const float matchDb = audioProcessor.getAppliedMatchDb();
-    const bool hasRef   = audioProcessor.hasReferenceLoaded();
+    const float mixLufs = isBlindMode ? -70.0f : audioProcessor.getMixLufs();
+    const float refLufs = isBlindMode ? -70.0f : audioProcessor.getRefLufs();
+    const float matchDb = isBlindMode ? 0.0f   : audioProcessor.getAppliedMatchDb();
+    const bool hasRef   = ! isBlindMode && audioProcessor.hasReferenceLoaded();
 
     auto formatLufs = [] (float v) { return (v <= -65.0f) ? "--.-" : juce::String (v, 1); };
     auto lufsToNorm = [] (float v) { return juce::jlimit (0.0f, 1.0f, (v + 42.0f) / 42.0f); };
@@ -417,8 +481,9 @@ void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
     g.setColour (juce::Colour (0xff6b7280));
     g.drawFittedText ("MY MIX (LUFS)", col1Header, juce::Justification::bottomLeft, 1);
 
-    const float mixPeakDb = audioProcessor.getMixPeakDb();
-    const bool isClipping = audioProcessor.isMixClipping();
+    const float mixPeakDb = isBlindMode ? -70.0f : audioProcessor.getMixPeakDb();
+    const bool isClipping = ! isBlindMode && audioProcessor.isMixClipping();
+
     g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 10.0f, juce::Font::bold));
     g.setColour (isClipping ? juce::Colour (0xfff43f5e) : juce::Colour (0xff94a3b8));
     const juce::String peakStr = (mixPeakDb <= -65.0f) ? "PK --"
@@ -505,7 +570,7 @@ void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
     };
 
     const int activeBand = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::bandSolo)->load());
-    const bool hasRef    = audioProcessor.hasReferenceLoaded();
+    const bool hasRef    = ! isBlindMode && audioProcessor.hasReferenceLoaded();
 
     auto inner = box.withHeight (146).reduced (12, 10).withTrimmedTop (22);
     const int gap = 10;
@@ -712,6 +777,7 @@ void ZeroBiasAudioProcessorEditor::resized()
 {
     addSlotButton.setBounds (getWidth() - 52, 15, 28, 26);
     settingsButton.setBounds (getWidth() - 86, 15, 28, 26);
+    blindButton.setBounds (getWidth() - 126, 15, 68, 26);
 
     const int vis = audioProcessor.getVisibleSlots();
     for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
@@ -735,7 +801,7 @@ void ZeroBiasAudioProcessorEditor::resized()
         playPauseButtons[static_cast<size_t> (i)].setBounds (topBar.removeFromRight (20));
 
         const bool isLoaded = audioProcessor.isSlotLoaded (i);
-        fileLabels[static_cast<size_t> (i)].setVisible (true);
+        fileLabels[static_cast<size_t> (i)].setVisible (! isBlindMode);
         fileLabels[static_cast<size_t> (i)].setBounds (
             isActive ? (isLoaded ? dropArea.reduced (12, 5).withTrimmedRight (145)
                                  : dropArea.reduced (12, 5))
@@ -792,7 +858,8 @@ void ZeroBiasAudioProcessorEditor::updateLabels()
     const bool isSynced = dawSyncToggle.getToggleState();
     const bool isB = abButton.getToggleState();
 
-    addSlotButton.setVisible (vis < ZeroBiasAudioProcessor::kNumSlots);
+    addSlotButton.setVisible (! isBlindMode && vis < ZeroBiasAudioProcessor::kNumSlots);
+    blindButton.setEnabled (activeHasTrack || isBlindMode);
     abButton.setEnabled (activeHasTrack);
 
     for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
@@ -804,14 +871,15 @@ void ZeroBiasAudioProcessorEditor::updateLabels()
         const bool isActive = (i == activeSlot);
 
         auto& rm = removeButtons[static_cast<size_t> (i)];
-        rm.setVisible (isLoaded || vis > 1);
+        rm.setVisible (! isBlindMode && (isLoaded || vis > 1));
         rm.setTooltip (isLoaded ? "Remove Reference Track" : "Remove Slot");
 
         auto& pp = playPauseButtons[static_cast<size_t> (i)];
-        pp.setVisible (isLoaded && isActive && ! isSynced && isB);
+        pp.setVisible (! isBlindMode && isLoaded && isActive && ! isSynced && isB);
         pp.setToggleState (audioProcessor.isRefPlaying(), juce::dontSendNotification);
 
         auto& lbl = fileLabels[static_cast<size_t> (i)];
+        lbl.setVisible (! isBlindMode);
         if (isLoaded)
         {
             lbl.setJustificationType (isActive ? juce::Justification::topLeft
@@ -839,6 +907,9 @@ float ZeroBiasAudioProcessorEditor::xToNorm (int slotIndex, int mouseX) const
 
 void ZeroBiasAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (isBlindMode)
+        return;
+    
     const int idx = getSlotIndexAt (e.getPosition());
     if (idx < 0)
         return;
@@ -859,6 +930,9 @@ void ZeroBiasAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 
 void ZeroBiasAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
 {
+    if (isBlindMode)
+        return;
+    
     if (dragSlotIndex < 0 || ! audioProcessor.isSlotLoaded (dragSlotIndex))
         return;
 
@@ -889,6 +963,9 @@ void ZeroBiasAudioProcessorEditor::mouseUp (const juce::MouseEvent&)
 
 void ZeroBiasAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (isBlindMode)
+        return;
+    
     const int idx = getSlotIndexAt (e.getPosition());
     if (idx >= 0 && audioProcessor.isSlotLoaded (idx))
     {

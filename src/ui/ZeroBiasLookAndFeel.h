@@ -64,6 +64,9 @@ public:
         if (button.getComponentID() == "ab_switch")
         {
             const bool isB = button.getToggleState();
+            const bool isBlind   = static_cast<bool> (button.getProperties().getWithDefault ("blindMode", false));
+            const bool isSwapped = static_cast<bool> (button.getProperties().getWithDefault ("blindSwapped", false));
+            const bool isRightActive = isBlind ? (isSwapped ? ! isB : isB) : isB;
 
             // Outer recessed housing
             g.setColour (juce::Colour (0xff0b0d12));
@@ -75,9 +78,11 @@ public:
             auto leftHalf  = inner.removeFromLeft (inner.getWidth() * 0.5f).reduced (2.0f);
             auto rightHalf = inner.reduced (2.0f);
 
-            const auto activeRect = isB ? rightHalf : leftHalf;
-            const auto topCol     = isB ? juce::Colour (0xfff43f5e) : juce::Colour (0xff3b82f6);
-            const auto botCol     = isB ? juce::Colour (0xffbe123c) : juce::Colour (0xff1d4ed8);
+            const auto activeRect = isRightActive ? rightHalf : leftHalf;
+            const auto topCol     = isBlind ? juce::Colour (0xff818cf8)
+                                            : (isB ? juce::Colour (0xfff43f5e) : juce::Colour (0xff3b82f6));
+            const auto botCol     = isBlind ? juce::Colour (0xff4f46e5)
+                                            : (isB ? juce::Colour (0xffbe123c) : juce::Colour (0xff1d4ed8));
 
             if (enabled)
             {
@@ -102,11 +107,11 @@ public:
             // Draw both A and B labels directly
             g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
 
-            g.setColour ((! isB && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
-            g.drawFittedText ("A   MY MIX", leftHalf.toNearestInt(), juce::Justification::centred, 1);
+            g.setColour ((! isRightActive && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
+            g.drawFittedText (isBlind ? "X" : "A   MY MIX", leftHalf.toNearestInt(), juce::Justification::centred, 1);
 
-            g.setColour ((isB && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
-            g.drawFittedText ("B   REFERENCE", rightHalf.toNearestInt(), juce::Justification::centred, 1);
+            g.setColour ((isRightActive && enabled) ? juce::Colours::white : juce::Colour (0xff5c6575));
+            g.drawFittedText (isBlind ? "Y" : "B   REFERENCE", rightHalf.toNearestInt(), juce::Justification::centred, 1);
             return;
         }
 
@@ -181,6 +186,31 @@ public:
                     g.drawLine (c.x + cosA * 3.8f, c.y + sinA * 3.8f,
                                 c.x + cosA * rOuter, c.y + sinA * rOuter, 1.6f);
                 }
+            }
+            return;
+        }
+
+        if (button.getComponentID() == "blind_btn")
+        {
+            const bool isOn = button.getToggleState();
+            if (isOn)
+            {
+                juce::ColourGradient grad (juce::Colour (0xff818cf8), bounds.getTopLeft(),
+                                           juce::Colour (0xff4f46e5), bounds.getBottomLeft(), false);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (bounds, 6.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.35f));
+                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+            }
+            else
+            {
+                auto bg = isDown ? juce::Colour (0xff2a3346)
+                                 : (isHighlighted ? juce::Colour (0xff202738) : juce::Colour (0xff151924));
+                g.setColour (bg);
+                g.fillRoundedRectangle (bounds, 6.0f);
+                g.setColour (isHighlighted ? juce::Colour (0xff818cf8).withAlpha (0.85f)
+                                           : juce::Colours::white.withAlpha (0.14f));
+                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
             }
             return;
         }
@@ -260,6 +290,18 @@ public:
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.setColour (isOn ? juce::Colour (0xff06101a)
                               : (isHighlighted ? juce::Colours::white : juce::Colour (0xff94a3b8)));
+            g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
+                              juce::Justification::centred, 1);
+            return;
+        }
+
+        if (button.getComponentID() == "blind_btn")
+        {
+            const bool isOn = button.getToggleState();
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.setColour (isOn ? juce::Colours::white
+                              : (button.isEnabled() ? (isHighlighted ? juce::Colours::white : juce::Colour (0xffcbd5e1))
+                                                    : juce::Colour (0xff475569)));
             g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
                               juce::Justification::centred, 1);
             return;
