@@ -135,7 +135,6 @@ void ZeroBiasAudioProcessorEditor::timerCallback()
 
 void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    // 1. Subtle radial studio background
     juce::ColourGradient bgGrad (juce::Colour (0xff171b26),
                                  static_cast<float> (getWidth()) * 0.5f, 0.0f,
                                  juce::Colour (0xff0b0d13),
@@ -144,7 +143,18 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g)
     g.setGradientFill (bgGrad);
     g.fillAll();
 
-    // 2. Header: ZeroBias + subtle v1.0 pill
+    drawHeader (g);
+
+    const int vis = audioProcessor.getVisibleSlots();
+    const int activeSlot = audioProcessor.getActiveSlot();
+    for (int s = 0; s < vis; ++s)
+        drawSlotCard (g, s, s == activeSlot);
+
+    drawTelemetryCard (g);
+}
+
+void ZeroBiasAudioProcessorEditor::drawHeader (juce::Graphics& g)
+{
     g.setColour (juce::Colours::white);
     g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
     g.drawFittedText ("ZeroBias", juce::Rectangle<int> (24, 14, 110, 30),
@@ -156,113 +166,110 @@ void ZeroBiasAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff64748b));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawFittedText ("v1.0", badge.toNearestInt(), juce::Justification::centred, 1);
+}
 
-    // 3. Stacked Waveform Cards (1..4)
-    const int vis = audioProcessor.getVisibleSlots();
-    const int activeSlot = audioProcessor.getActiveSlot();
+void ZeroBiasAudioProcessorEditor::drawSlotCard (juce::Graphics& g, int s, bool isActive)
+{
+    auto dropArea = getSlotBounds (s);
+    const bool isLoaded  = ! cachedPeaks[static_cast<size_t> (s)].empty();
+    const bool isHovered = (s == hoveredDropSlot);
 
-    for (int s = 0; s < vis; ++s)
+    g.setColour (juce::Colour (0xff11141d));
+    g.fillRoundedRectangle (dropArea.toFloat(), 10.0f);
+
+    if (isHovered || (isActive && isLoaded))
     {
-        auto dropArea = getSlotBounds (s);
-        const bool isActive  = (s == activeSlot);
-        const bool isLoaded  = ! cachedPeaks[static_cast<size_t> (s)].empty();
-        const bool isHovered = (s == hoveredDropSlot);
+        g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.20f));
+        g.drawRoundedRectangle (dropArea.toFloat().expanded (1.5f), 11.5f, 3.0f);
 
-        g.setColour (juce::Colour (0xff11141d));
-        g.fillRoundedRectangle (dropArea.toFloat(), 10.0f);
+        g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.95f));
+        g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.8f);
 
-        // Bright glossy border on active loaded track (or drag hover)
-        if (isHovered || (isActive && isLoaded))
-        {
-            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.20f));
-            g.drawRoundedRectangle (dropArea.toFloat().expanded (1.5f), 11.5f, 3.0f);
-
-            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.95f));
-            g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.8f);
-
-            g.setColour (juce::Colours::white.withAlpha (0.35f));
-            g.drawLine (static_cast<float> (dropArea.getX() + 14),
-                        static_cast<float> (dropArea.getY()) + 1.0f,
-                        static_cast<float> (dropArea.getRight() - 14),
-                        static_cast<float> (dropArea.getY()) + 1.0f, 1.0f);
-        }
-        else
-        {
-            g.setColour (juce::Colours::white.withAlpha (isActive ? 0.16f : 0.07f));
-            g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.0f);
-        }
-
-        if (isLoaded)
-        {
-            const auto& peaks = cachedPeaks[static_cast<size_t> (s)];
-            const float progress = audioProcessor.getPlayheadProgress (s);
-            const double totalSec = audioProcessor.getTrackDurationSeconds (s);
-
-            g.setColour (juce::Colour (0xff7c8598));
-            g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::plain));
-            const juce::String timeStr = formatTime (progress * totalSec) + " / " + formatTime (totalSec);
-            const int rightPad = playPauseButtons[static_cast<size_t> (s)].isVisible() ? 52 : 28;
-            g.drawFittedText (timeStr,
-                              dropArea.reduced (12, 5).withTrimmedRight (rightPad).removeFromTop (18),
-                              juce::Justification::centredRight, 1);
-
-            auto waveArea = dropArea.withTrimmedTop (24).reduced (10, 6);
-            const float barW = static_cast<float> (waveArea.getWidth()) / static_cast<float> (peaks.size());
-            const float midY = static_cast<float> (waveArea.getCentreY());
-            const float maxH = static_cast<float> (waveArea.getHeight()) * 0.46f;
-
-            g.setColour (juce::Colours::white.withAlpha (0.05f));
-            g.drawHorizontalLine (static_cast<int> (midY),
-                                  static_cast<float> (waveArea.getX()),
-                                  static_cast<float> (waveArea.getRight()));
-
-            juce::ColourGradient activeGrad (juce::Colour (isActive ? 0xfffb7185 : 0xff64748b), 0.0f, midY - maxH,
-                                             juce::Colour (isActive ? 0xffe11d48 : 0xff475569), 0.0f, midY + maxH, false);
-
-            for (size_t i = 0; i < peaks.size(); ++i)
-            {
-                const float normX = static_cast<float> (i) / static_cast<float> (peaks.size());
-                const float x = static_cast<float> (waveArea.getX()) + static_cast<float> (i) * barW;
-                const float h = juce::jmax (1.5f, peaks[i] * maxH);
-
-                if (normX <= progress)
-                    g.setGradientFill (activeGrad);
-                else
-                    g.setColour (juce::Colour (0xff2e3546));
-
-                g.fillRect (x, midY - h, juce::jmax (1.0f, barW - 0.6f), h * 2.0f);
-            }
-
-            const float loopS = audioProcessor.getLoopStartNorm (s);
-            const float loopE = audioProcessor.getLoopEndNorm (s);
-            if (loopE > loopS + 0.005f)
-            {
-                const float lx1 = static_cast<float> (waveArea.getX()) + loopS * static_cast<float> (waveArea.getWidth());
-                const float lx2 = static_cast<float> (waveArea.getX()) + loopE * static_cast<float> (waveArea.getWidth());
-                auto loopRect = juce::Rectangle<float> (lx1, static_cast<float> (waveArea.getY()),
-                                                        lx2 - lx1, static_cast<float> (waveArea.getHeight()));
-
-                g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.16f : 0.08f));
-                g.fillRect (loopRect);
-                g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.85f : 0.40f));
-                g.drawLine (lx1, loopRect.getY(), lx1, loopRect.getBottom(), 1.8f);
-                g.drawLine (lx2, loopRect.getY(), lx2, loopRect.getBottom(), 1.8f);
-            }
-
-            const float playheadX = static_cast<float> (waveArea.getX()) + progress * static_cast<float> (waveArea.getWidth());
-            if (isActive)
-            {
-                g.setColour (juce::Colour (0xfff43f5e).withAlpha (0.35f));
-                g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
-                            playheadX, static_cast<float> (waveArea.getBottom()), 5.0f);
-            }
-            g.setColour (isActive ? juce::Colours::white : juce::Colours::white.withAlpha (0.45f));
-            g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
-                        playheadX, static_cast<float> (waveArea.getBottom()), 1.8f);
-        }
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.drawLine (static_cast<float> (dropArea.getX() + 14),
+                    static_cast<float> (dropArea.getY()) + 1.0f,
+                    static_cast<float> (dropArea.getRight() - 14),
+                    static_cast<float> (dropArea.getY()) + 1.0f, 1.0f);
+    }
+    else
+    {
+        g.setColour (juce::Colours::white.withAlpha (isActive ? 0.16f : 0.07f));
+        g.drawRoundedRectangle (dropArea.toFloat().reduced (0.5f), 10.0f, 1.0f);
     }
 
-    // 4. Live LUFS Telemetry Card (dynamically placed below stacked cards)
+    if (! isLoaded)
+        return;
+
+    const auto& peaks = cachedPeaks[static_cast<size_t> (s)];
+    const float progress = audioProcessor.getPlayheadProgress (s);
+    const double totalSec = audioProcessor.getTrackDurationSeconds (s);
+
+    g.setColour (juce::Colour (0xff7c8598));
+    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::plain));
+    const juce::String timeStr = formatTime (progress * totalSec) + " / " + formatTime (totalSec);
+    const int rightPad = playPauseButtons[static_cast<size_t> (s)].isVisible() ? 52 : 28;
+    g.drawFittedText (timeStr,
+                      dropArea.reduced (12, 5).withTrimmedRight (rightPad).removeFromTop (18),
+                      juce::Justification::centredRight, 1);
+
+    auto waveArea = dropArea.withTrimmedTop (24).reduced (10, 6);
+    const float barW = static_cast<float> (waveArea.getWidth()) / static_cast<float> (peaks.size());
+    const float midY = static_cast<float> (waveArea.getCentreY());
+    const float maxH = static_cast<float> (waveArea.getHeight()) * 0.46f;
+
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.drawHorizontalLine (static_cast<int> (midY),
+                          static_cast<float> (waveArea.getX()),
+                          static_cast<float> (waveArea.getRight()));
+
+    juce::ColourGradient activeGrad (juce::Colour (isActive ? 0xfffb7185 : 0xff64748b), 0.0f, midY - maxH,
+                                     juce::Colour (isActive ? 0xffe11d48 : 0xff475569), 0.0f, midY + maxH, false);
+
+    for (size_t i = 0; i < peaks.size(); ++i)
+    {
+        const float normX = static_cast<float> (i) / static_cast<float> (peaks.size());
+        const float x = static_cast<float> (waveArea.getX()) + static_cast<float> (i) * barW;
+        const float h = juce::jmax (1.5f, peaks[i] * maxH);
+
+        if (normX <= progress)
+            g.setGradientFill (activeGrad);
+        else
+            g.setColour (juce::Colour (0xff2e3546));
+
+        g.fillRect (x, midY - h, juce::jmax (1.0f, barW - 0.6f), h * 2.0f);
+    }
+
+    const float loopS = audioProcessor.getLoopStartNorm (s);
+    const float loopE = audioProcessor.getLoopEndNorm (s);
+    if (loopE > loopS + 0.005f)
+    {
+        const float lx1 = static_cast<float> (waveArea.getX()) + loopS * static_cast<float> (waveArea.getWidth());
+        const float lx2 = static_cast<float> (waveArea.getX()) + loopE * static_cast<float> (waveArea.getWidth());
+        auto loopRect = juce::Rectangle<float> (lx1, static_cast<float> (waveArea.getY()),
+                                                lx2 - lx1, static_cast<float> (waveArea.getHeight()));
+
+        g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.16f : 0.08f));
+        g.fillRect (loopRect);
+        g.setColour (juce::Colour (0xff38bdf8).withAlpha (isActive ? 0.85f : 0.40f));
+        g.drawLine (lx1, loopRect.getY(), lx1, loopRect.getBottom(), 1.8f);
+        g.drawLine (lx2, loopRect.getY(), lx2, loopRect.getBottom(), 1.8f);
+    }
+
+    const float playheadX = static_cast<float> (waveArea.getX()) + progress * static_cast<float> (waveArea.getWidth());
+    if (isActive)
+    {
+        g.setColour (juce::Colour (0xfff43f5e).withAlpha (0.35f));
+        g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
+                    playheadX, static_cast<float> (waveArea.getBottom()), 5.0f);
+    }
+    g.setColour (isActive ? juce::Colours::white : juce::Colours::white.withAlpha (0.45f));
+    g.drawLine (playheadX, static_cast<float> (waveArea.getY()),
+                playheadX, static_cast<float> (waveArea.getBottom()), 1.8f);
+}
+
+void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
+{
+    const int vis = audioProcessor.getVisibleSlots();
     const int cardsBottom = kCardsTopY + vis * kCardHeight + (vis - 1) * kCardGap;
     auto meterBox = juce::Rectangle<int> (24, cardsBottom + 14, getWidth() - 48, 76);
 

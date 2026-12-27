@@ -34,6 +34,9 @@ private:
     void openFileChooserForSlot (int slotIndex);
     void updateLabels();
     void updateWindowSize();
+    void drawHeader (juce::Graphics& g);
+    void drawSlotCard (juce::Graphics& g, int slotIndex, bool isActive);
+    void drawTelemetryCard (juce::Graphics& g);
 
     juce::Rectangle<int> getSlotBounds (int slotIndex) const;
     int getSlotIndexAt (juce::Point<int> pt) const;

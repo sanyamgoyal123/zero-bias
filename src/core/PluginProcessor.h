@@ -8,12 +8,12 @@
 #include <memory>
 #include <vector>
 
-class ZeroBiasAudioProcessor : public juce::AudioProcessor {
+class ZeroBiasAudioProcessor : public juce::AudioProcessor, private juce::AsyncUpdater {
 public:
     static constexpr int kNumSlots = 4;
 
     ZeroBiasAudioProcessor();
-    ~ZeroBiasAudioProcessor() override = default;
+    ~ZeroBiasAudioProcessor() override { cancelPendingUpdate();}
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -74,6 +74,7 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void handleAsyncUpdate() override;
 
     struct TrackSlot
     {
@@ -88,13 +89,12 @@ private:
 
     mutable juce::SpinLock trackLock;
     std::array<TrackSlot, kNumSlots> slots;
-    std::vector<std::shared_ptr<ReferenceTrackData>> retiredTracks;
 
     std::atomic<int> visibleSlotsAtomic { 1 };
     std::atomic<int> activeSlotAtomic { 0 };
     int lastProcessedSlot = -1;
 
-    double currentSampleRate = 44100.0;
+    std::atomic<double> currentSampleRate { 44100.0 };
     std::atomic<bool> refPlaying { false };
     std::atomic<bool> resetRequested { false };
 
