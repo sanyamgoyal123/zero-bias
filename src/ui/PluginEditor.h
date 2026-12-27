@@ -37,6 +37,9 @@ private:
     void drawHeader (juce::Graphics& g);
     void drawSlotCard (juce::Graphics& g, int slotIndex, bool isActive);
     void drawTelemetryCard (juce::Graphics& g);
+    void drawBandSoloSection (juce::Graphics& g);
+    void drawMonitorStrip (juce::Graphics& g);
+    void syncMonitorButtonsFromParams();
 
     juce::Rectangle<int> getSlotBounds (int slotIndex) const;
     int getSlotIndexAt (juce::Point<int> pt) const;
@@ -53,6 +56,9 @@ private:
     std::array<juce::TextButton, ZeroBiasAudioProcessor::kNumSlots> playPauseButtons;
     std::array<juce::TextButton, ZeroBiasAudioProcessor::kNumSlots> removeButtons;
     std::array<juce::Label, ZeroBiasAudioProcessor::kNumSlots> fileLabels;
+    std::array<juce::TextButton, 4> bandSoloButtons;
+    std::array<juce::TextButton, 3> stereoButtons;
+    std::array<juce::TextButton, 4> speakerButtons;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> abAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoMatchAttachment;

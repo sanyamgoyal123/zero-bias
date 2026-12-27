@@ -9,6 +9,9 @@ ZeroBiasAudioProcessor::ZeroBiasAudioProcessor()
 {
     for (auto& p : playheadProgressAtomics)
         p.store (0.0f);
+    
+    for (auto& d : bandDeltaDbAtomics)
+        d.store (0.0f);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ZeroBiasAudioProcessor::createParameterLayout() {
@@ -19,6 +22,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ZeroBiasAudioProcessor::crea
         juce::ParameterID { "auto_match", 1 }, "Auto Volume Match", true));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "daw_sync", 1 }, "Sync to DAW Transport", true));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "band_solo", 1 }, "Band Solo",
+        juce::StringArray { "Off", "Sub", "Low-Mid", "Mid", "High" }, 0));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "stereo_mode", 1 }, "Monitor Matrix",
+        juce::StringArray { "Stereo", "Mono", "Side" }, 0));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "speaker_mode", 1 }, "Speaker Emulation",
+        juce::StringArray { "Studio", "Phone", "Laptop", "Car" }, 0));
     return { params.begin(), params.end() };
 }
 
@@ -27,6 +39,7 @@ void ZeroBiasAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     const double prevRate = currentSampleRate.exchange (sampleRate);
     abSwitcher.prepare (sampleRate);
     mixLufsMeter.prepare (sampleRate);
+    monitorProcessor.prepare (sampleRate, samplesPerBlock);
 
     if (sampleRate > 0.0 && std::abs (sampleRate - prevRate) > 1.0)
         triggerAsyncUpdate();
@@ -101,6 +114,10 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused (midiMessages);
 
+    // Export-Safe Monitoring: hard-bypass during offline DAW render/export
+    if (isNonRealtime())
+        return;
+
     for (auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
 
@@ -116,6 +133,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     {
         liveMixLufs = mixLufsMeter.processBlock (buffer);
         mixLufsAtomic.store (liveMixLufs);
+        monitorProcessor.analyzeMixBlock (buffer, lastMixBandDb);
     }
 
     // 2. Safely access active reference slot
@@ -178,12 +196,42 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     abSwitcher.process (buffer, refBuf, slot.playhead, shouldPlayRef, listenToB, refGainLinear,
                         loopStartSample, loopEndSample);
+    
+    if (hasRef && isMixActive)
+    {
+        for (size_t b = 0; b < MonitorProcessor::kNumBands; ++b)
+        {
+            const float delta = juce::jlimit (-12.0f, 12.0f,
+                lastMixBandDb[b] - slot.track->bandRelativeDb[b]);
+            bandDeltaDbAtomics[b].store (delta);
+        }
+    }
+    else if (! hasRef)
+    {
+        for (auto& d : bandDeltaDbAtomics)
+            d.store (0.0f);
+    }
+
+    const auto bandSolo    = static_cast<MonitorProcessor::BandSolo> (
+        static_cast<int> (apvts.getRawParameterValue ("band_solo")->load()));
+    const auto stereoMode  = static_cast<MonitorProcessor::StereoMode> (
+        static_cast<int> (apvts.getRawParameterValue ("stereo_mode")->load()));
+    const auto speakerMode = static_cast<MonitorProcessor::SpeakerMode> (
+        static_cast<int> (apvts.getRawParameterValue ("speaker_mode")->load()));
+
+    monitorProcessor.process (buffer, bandSolo, stereoMode, speakerMode);
 
     if (hasRef && refBuf->getNumSamples() > 0)
         playheadProgressAtomics[static_cast<size_t> (slotIdx)].store (
             static_cast<float> (slot.playhead) / static_cast<float> (refBuf->getNumSamples()));
     else
         playheadProgressAtomics[static_cast<size_t> (slotIdx)].store (0.0f);
+}
+
+float ZeroBiasAudioProcessor::getBandDeltaDb (int bandIndex) const {
+    if (bandIndex < 0 || bandIndex >= MonitorProcessor::kNumBands)
+        return 0.0f;
+    return bandDeltaDbAtomics[static_cast<size_t> (bandIndex)].load();
 }
 
 void ZeroBiasAudioProcessor::addSlot() {

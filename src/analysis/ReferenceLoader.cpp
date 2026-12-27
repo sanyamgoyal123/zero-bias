@@ -1,5 +1,6 @@
 #include "analysis/ReferenceLoader.h"
 #include "dsp/LufsMeter.h"
+#include "dsp/MonitorProcessor.h"
 
 ReferenceLoader::ReferenceLoader() {
     // Registers WAV, AIFF, FLAC, OGG, and macOS CoreAudio (MP3/M4A)
@@ -41,6 +42,7 @@ std::shared_ptr<ReferenceTrackData> ReferenceLoader::loadFile (const juce::File&
     }
 
     data->integratedLufs = LufsMeter::measureIntegratedLufs (data->buffer, targetSampleRate);
+    data->bandRelativeDb = MonitorProcessor::measureTrackBandProfile (data->buffer, targetSampleRate);
     // Build 400 normalized peak bars for the UI waveform display
     constexpr int numBins = 400;
     data->waveformPeaks.assign (numBins, 0.0f);

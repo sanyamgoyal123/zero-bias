@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ZeroBias VERSION 1.0.0)
+project(ZeroBias VERSION 1.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,7 @@ target_sources(ZeroBias PRIVATE
     src/ui/PluginEditor.cpp
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
+    src/dsp/MonitorProcessor.cpp
     src/analysis/ReferenceLoader.cpp
 )
 
@@ -68,6 +69,7 @@ add_executable(ZeroBiasTests
     tests/DspTests.cpp
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
+    src/dsp/MonitorProcessor.cpp
 )
 
 target_include_directories(ZeroBiasTests PRIVATE src)

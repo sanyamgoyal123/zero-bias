@@ -3,6 +3,7 @@
 #include "dsp/ABSwitcher.h"
 #include "analysis/ReferenceLoader.h"
 #include "dsp/LufsMeter.h"
+#include "dsp/MonitorProcessor.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -69,6 +70,7 @@ public:
     void setLoopRegion (float startNorm, float endNorm);
     void clearLoopRegion();
     int getTrackVersion() const { return trackVersionAtomic.load(); }
+    float getBandDeltaDb (int bandIndex) const;
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -109,6 +111,10 @@ private:
     std::atomic<int> trackVersionAtomic { 0 };
     std::atomic<float> loopStartNormAtomic { 0.0f };
     std::atomic<float> loopEndNormAtomic { 0.0f };
+
+    MonitorProcessor monitorProcessor;
+    std::array<float, MonitorProcessor::kNumBands> lastMixBandDb { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<std::atomic<float>, MonitorProcessor::kNumBands> bandDeltaDbAtomics {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

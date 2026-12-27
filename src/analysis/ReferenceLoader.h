@@ -2,6 +2,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <memory>
 #include <vector>
+#include <array>
 
 struct ReferenceTrackData
 {
@@ -11,6 +12,7 @@ struct ReferenceTrackData
     double sampleRate = 44100.0;
     float integratedLufs = -14.0f;
     std::vector<float> waveformPeaks; // 400 bars for UI drawing
+    std::array<float, 4> bandRelativeDb { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 class ReferenceLoader {

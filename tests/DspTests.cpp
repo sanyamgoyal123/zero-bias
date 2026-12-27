@@ -5,6 +5,7 @@
 
 #include "dsp/LufsMeter.h"
 #include "dsp/ABSwitcher.h"
+#include "dsp/MonitorProcessor.h"
 
 namespace
 {
@@ -108,4 +109,66 @@ TEST_CASE ("ABSwitcher crossfades cleanly without NaN or Inf", "[ab]")
             REQUIRE (std::abs (s) <= 1.0f);
         }
     }
+}
+TEST_CASE ("MonitorProcessor Mono and Side matrix math is exact", "[monitor]")
+{
+    MonitorProcessor mon;
+    mon.prepare (48000.0, 512);
+
+    // Identical L and R signal -> Side MUST cancel to 0.0
+    auto monoSig = makeStereoSine (48000.0, 440.0, 0.5f, 512);
+    mon.process (monoSig, MonitorProcessor::BandSolo::Off,
+                 MonitorProcessor::StereoMode::Side,
+                 MonitorProcessor::SpeakerMode::Studio);
+
+    REQUIRE (monoSig.getMagnitude (0, 512) < 1e-6f);
+
+    // Opposite polarity L = +0.5, R = -0.5 -> Mono MUST cancel to 0.0
+    juce::AudioBuffer<float> antiPhase (2, 512);
+    for (int i = 0; i < 512; ++i)
+    {
+        antiPhase.setSample (0, i,  0.5f);
+        antiPhase.setSample (1, i, -0.5f);
+    }
+    mon.process (antiPhase, MonitorProcessor::BandSolo::Off,
+                 MonitorProcessor::StereoMode::Mono,
+                 MonitorProcessor::SpeakerMode::Studio);
+
+    REQUIRE (antiPhase.getMagnitude (0, 512) < 1e-6f);
+}
+
+TEST_CASE ("MonitorProcessor Band Solo and Speaker Emulation stay finite across sample rates", "[monitor]")
+{
+    for (double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        MonitorProcessor mon;
+        mon.prepare (sr, 512);
+
+        for (auto spk : { MonitorProcessor::SpeakerMode::Phone,
+                          MonitorProcessor::SpeakerMode::Laptop,
+                          MonitorProcessor::SpeakerMode::Car })
+        {
+            auto buf = makeStereoSine (sr, 1000.0, 0.5f, 512);
+            mon.process (buf, MonitorProcessor::BandSolo::Mid,
+                         MonitorProcessor::StereoMode::Stereo, spk);
+
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    REQUIRE (std::isfinite (buf.getSample (ch, i)));
+        }
+    }
+}
+
+TEST_CASE ("MonitorProcessor 4-band profile isolates sub vs high sine waves", "[monitor]")
+{
+    constexpr double sr = 48000.0;
+    auto subSine  = makeStereoSine (sr, 60.0,   0.5f, 48000);
+    auto highSine = makeStereoSine (sr, 8000.0, 0.5f, 48000);
+
+    auto subProf  = MonitorProcessor::measureTrackBandProfile (subSine, sr);
+    auto highProf = MonitorProcessor::measureTrackBandProfile (highSine, sr);
+
+    // 60 Hz energy should dominate Band 0 (Sub); 8 kHz should dominate Band 3 (High)
+    REQUIRE (subProf[0]  > subProf[3] + 20.0f);
+    REQUIRE (highProf[3] > highProf[0] + 20.0f);
 }

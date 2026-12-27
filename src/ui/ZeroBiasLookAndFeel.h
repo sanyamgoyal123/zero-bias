@@ -164,6 +164,39 @@ public:
             return;
         }
 
+        if (button.getComponentID() == "band_solo_btn" || button.getComponentID() == "monitor_pill_btn")
+        {
+            const bool isOn = button.getToggleState();
+
+            if (isOn)
+            {
+                g.setColour (juce::Colour (0xff38bdf8).withAlpha (isHighlighted ? 0.28f : 0.18f));
+                g.fillRoundedRectangle (bounds.expanded (1.5f), 7.0f);
+
+                juce::ColourGradient grad (juce::Colour (0xff38bdf8).brighter (isDown ? -0.1f : 0.05f),
+                                           bounds.getTopLeft(),
+                                           juce::Colour (0xff0284c7),
+                                           bounds.getBottomLeft(), false);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (bounds, 6.0f);
+
+                g.setColour (juce::Colours::white.withAlpha (0.35f));
+                g.drawLine (bounds.getX() + 6.0f, bounds.getY() + 1.0f,
+                            bounds.getRight() - 6.0f, bounds.getY() + 1.0f, 1.0f);
+            }
+            else
+            {
+                auto bg = isDown ? juce::Colour (0xff262e40)
+                                 : (isHighlighted ? juce::Colour (0xff1f2636) : juce::Colour (0xff151924));
+                g.setColour (bg);
+                g.fillRoundedRectangle (bounds, 6.0f);
+
+                g.setColour (juce::Colours::white.withAlpha (isHighlighted ? 0.24f : 0.10f));
+                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+            }
+            return;
+        }
+
         // Standard machined button ("Load Track")
         auto bg = juce::Colour (0xff1c212d);
         if (isDown)        bg = juce::Colour (0xff2a3142);
@@ -186,6 +219,17 @@ public:
             || button.getComponentID() == "play_pause_btn"
             || button.getComponentID() == "add_slot_btn")
             return;
+        
+        if (button.getComponentID() == "band_solo_btn" || button.getComponentID() == "monitor_pill_btn")
+        {
+            const bool isOn = button.getToggleState();
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.setColour (isOn ? juce::Colour (0xff06101a)
+                              : (isHighlighted ? juce::Colours::white : juce::Colour (0xff94a3b8)));
+            g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
+                              juce::Justification::centred, 1);
+            return;
+        }
 
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.setColour (isHighlighted ? juce::Colours::white : juce::Colour (0xffd1d5db));
