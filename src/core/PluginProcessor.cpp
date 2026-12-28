@@ -35,6 +35,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ZeroBiasAudioProcessor::crea
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { ParamIDs::refTrim, ParamIDs::kVersionHint }, "Reference Trim",
         juce::NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { ParamIDs::streamMode, ParamIDs::kVersionHint }, "Streaming Preview",
+        juce::StringArray { "Off", "Spotify", "Apple", "TikTok" }, 0));
     return { params.begin(), params.end() };
 }
 
@@ -42,6 +45,8 @@ void ZeroBiasAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     juce::ignoreUnused (samplesPerBlock);
     const double prevRate = currentSampleRate.exchange (sampleRate);
     abSwitcher.prepare (sampleRate);
+    streamGain.reset (sampleRate, 0.030); // 30ms click-free streaming penalty ramp
+    streamGain.setCurrentAndTargetValue (1.0f);
     mixLufsMeter.prepare (sampleRate);
     monitorProcessor.prepare (sampleRate, samplesPerBlock);
 
@@ -132,7 +137,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     // Export-Safe Monitoring: hard-bypass during offline DAW render/export
     if (isNonRealtime())
         return;
-    
+
     const int sVer = userSettings.getVersion();
     if (sVer != lastSettingsVersion)
     {
@@ -148,6 +153,34 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     const bool listenToB = apvts.getRawParameterValue (ParamIDs::listenB)->load() > 0.5f;
     const bool autoMatch = apvts.getRawParameterValue (ParamIDs::autoMatch)->load() > 0.5f;
+
+    // Read DAW transport once per block & reset rolling LUFS/Penalty on playhead seek
+    bool hasHostPlayhead = false;
+    bool isDawPlaying = false;
+    double dawTimeSec = -1.0;
+    if (auto* ph = getPlayHead())
+    {
+        hasHostPlayhead = true;
+        if (auto pos = ph->getPosition())
+        {
+            isDawPlaying = pos->getIsPlaying();
+            if (auto t = pos->getTimeInSeconds())
+                dawTimeSec = *t;
+        }
+    }
+
+    const bool transportJumped = (dawTimeSec >= 0.0 && lastTransportTimeSec >= 0.0
+                                  && std::abs (dawTimeSec - lastTransportTimeSec) > 0.25);
+
+    if (transportJumped)
+    {
+        mixLufsMeter.reset();
+        mixLufsAtomic.store (-70.0f);
+        streamPenaltyDbAtomic.store (0.0f);
+    }
+
+    if (dawTimeSec >= 0.0)
+        lastTransportTimeSec = dawTimeSec;
 
     // 1. Check if DAW is sending audio (> -60 dBFS)
     const float blockPeak = buffer.getMagnitude (0, buffer.getNumSamples());
@@ -204,14 +237,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (seekReq >= 0.0f && hasRef && refBuf->getNumSamples() > 0)
         slot.playhead = static_cast<int> (seekReq * static_cast<float> (refBuf->getNumSamples() - 1));
 
-    bool shouldPlayRef = listenToB && refPlaying.load();
-    if (dawSync)
-    {
-        shouldPlayRef = false;
-        if (auto* ph = getPlayHead())
-            if (auto pos = ph->getPosition())
-                shouldPlayRef = pos->getIsPlaying();
-    }
+    const bool shouldPlayRef = dawSync ? isDawPlaying : (listenToB && refPlaying.load());
 
     int loopStartSample = 0;
     int loopEndSample = -1;
@@ -232,7 +258,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     abSwitcher.process (buffer, refBuf, slot.playhead, shouldPlayRef, listenToB, refGainLinear,
                         loopStartSample, loopEndSample);
-    
+
     if (hasRef && isMixActive)
     {
         for (size_t b = 0; b < MonitorProcessor::kNumBands; ++b)
@@ -254,7 +280,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         static_cast<int> (apvts.getRawParameterValue (ParamIDs::stereoMode)->load()));
     const auto speakerMode = static_cast<MonitorProcessor::SpeakerMode> (
         static_cast<int> (apvts.getRawParameterValue (ParamIDs::speakerMode)->load()));
-    
+
     const float phaseCorr = monitorProcessor.analyzePhaseCorrelation (buffer);
     phaseCorrelationAtomic.store (phaseCorr);
 
@@ -267,28 +293,19 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (! listenToB)
     {
-        double timeSec = -1.0;
-        bool isDawPlaying = false;
+        bool hintPlaying = isDawPlaying;
+        double hintTimeSec = dawTimeSec;
 
-        if (auto* ph = getPlayHead())
+        if (! hasHostPlayhead && isMixActive)
         {
-            if (auto pos = ph->getPosition())
-            {
-                isDawPlaying = pos->getIsPlaying();
-                if (auto t = pos->getTimeInSeconds())
-                    timeSec = *t;
-            }
-        }
-        else if (isMixActive)
-        {
-            isDawPlaying = true;
-            timeSec = fallbackPlayTimeSec;
+            hintPlaying = true;
+            hintTimeSec = fallbackPlayTimeSec;
             const double sr = currentSampleRate.load();
             if (sr > 0.0)
                 fallbackPlayTimeSec += static_cast<double> (buffer.getNumSamples()) / sr;
         }
 
-        if (isDawPlaying && timeSec >= 0.0)
+        if (hintPlaying && hintTimeSec >= 0.0)
         {
             const float blockPeakDb = isMixActive ? juce::Decibels::gainToDecibels (blockPeak, -70.0f) : -70.0f;
             const float effectivePhase = isMixActive ? phaseCorr : 1.0f;
@@ -299,7 +316,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                 bandDeltaDbAtomics[3].load()
             };
 
-            hintTracker.recordBlock (timeSec,
+            hintTracker.recordBlock (hintTimeSec,
                                      blockPeakDb,
                                      userSettings.getClipCeilingDb(),
                                      effectivePhase,
@@ -317,7 +334,36 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     {
         hintTracker.flushPending();
     }
-    
+
+    // 1-Click Streaming Penalty Preview (attenuates MY MIX A only; never boosts into clipping)
+    const int streamMode = static_cast<int> (apvts.getRawParameterValue (ParamIDs::streamMode)->load());
+    float penaltyDb = 0.0f;
+    if (streamMode > 0 && liveMixLufs > -65.0f)
+    {
+        const float targetLufs = (streamMode == 1) ? userSettings.getSpotifyTargetLufs()
+                               : (streamMode == 2) ? userSettings.getAppleTargetLufs()
+                                                   : userSettings.getTiktokTargetLufs();
+        penaltyDb = juce::jlimit (-24.0f, 0.0f, targetLufs - liveMixLufs);
+    }
+    streamPenaltyDbAtomic.store (penaltyDb);
+
+    const float targetStreamLinear = (! listenToB && streamMode > 0)
+                                         ? juce::Decibels::decibelsToGain (penaltyDb)
+                                         : 1.0f;
+    streamGain.setTargetValue (targetStreamLinear);
+
+    if (streamGain.isSmoothing() || std::abs (targetStreamLinear - 1.0f) > 1e-4f)
+    {
+        const int numSamples  = buffer.getNumSamples();
+        const int numChannels = juce::jmin (2, buffer.getNumChannels());
+        for (int s = 0; s < numSamples; ++s)
+        {
+            const float g = streamGain.getNextValue();
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.setSample (ch, s, buffer.getSample (ch, s) * g);
+        }
+    }
+
     monitorProcessor.process (buffer, bandSolo, stereoMode, speakerMode);
 
     if (hasRef && refBuf->getNumSamples() > 0)

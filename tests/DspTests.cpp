@@ -226,6 +226,7 @@ TEST_CASE ("Locked Parameter and State IDs remain unchanged", "[compat]")
     REQUIRE (std::string_view (ParamIDs::stereoMode)  == "stereo_mode");
     REQUIRE (std::string_view (ParamIDs::speakerMode) == "speaker_mode");
     REQUIRE (std::string_view (ParamIDs::refTrim)     == "ref_trim");
+    REQUIRE (std::string_view (ParamIDs::streamMode)  == "stream_mode");
 
     REQUIRE (std::string_view (StateIDs::root)          == "ZeroBiasState");
     REQUIRE (std::string_view (StateIDs::schemaVersion) == "schemaVersion");

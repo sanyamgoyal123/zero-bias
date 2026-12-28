@@ -21,6 +21,7 @@ namespace ParamIDs
     inline constexpr const char* stereoMode  = "stereo_mode";
     inline constexpr const char* speakerMode = "speaker_mode";
     inline constexpr const char* refTrim     = "ref_trim";
+    inline constexpr const char* streamMode  = "stream_mode";
 }
 
 namespace StateIDs

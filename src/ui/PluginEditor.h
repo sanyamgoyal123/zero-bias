@@ -73,7 +73,8 @@ private:
     std::array<juce::TextButton, 4> bandSoloButtons;
     std::array<juce::TextButton, 3> stereoButtons;
     std::array<juce::TextButton, 4> speakerButtons;
-    juce::TextButton resetMonitorButton { "RESET MON" };
+    std::array<juce::TextButton, 4> streamButtons;
+    juce::TextButton resetMonitorButton { "RESET" };
     juce::Slider refTrimSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> refTrimAttachment;
 

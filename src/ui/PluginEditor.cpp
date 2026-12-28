@@ -161,11 +161,27 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
         addAndMakeVisible (btn);
     }
 
+    const std::array<juce::String, 4> streamNames { "OFF", "SPOTIFY", "APPLE", "TIKTOK" };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& btn = streamButtons[static_cast<size_t> (i)];
+        btn.setButtonText (streamNames[static_cast<size_t> (i)]);
+        btn.setComponentID ("monitor_pill_btn");
+        btn.onClick = [this, i]
+        {
+            if (auto* param = audioProcessor.apvts.getParameter (ParamIDs::streamMode))
+                param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (i)));
+            syncMonitorButtonsFromParams();
+            repaint();
+        };
+        addAndMakeVisible (btn);
+    }
+
     resetMonitorButton.setComponentID ("reset_mon_btn");
-    resetMonitorButton.setTooltip ("Reset Band Solo, Monitor Matrix, and Speaker Emulation");
+    resetMonitorButton.setTooltip ("Reset Band Solo, Monitor Matrix, Speaker Emulation, and Streaming Preview");
     resetMonitorButton.onClick = [this]
     {
-        for (const auto* id : { ParamIDs::bandSolo, ParamIDs::stereoMode, ParamIDs::speakerMode })
+        for (const auto* id : { ParamIDs::bandSolo, ParamIDs::stereoMode, ParamIDs::speakerMode, ParamIDs::streamMode })
             if (auto* param = audioProcessor.apvts.getParameter (id))
                 param->setValueNotifyingHost (0.0f);
 
@@ -279,7 +295,7 @@ void ZeroBiasAudioProcessorEditor::toggleBlindMode()
 
 void ZeroBiasAudioProcessorEditor::updateWindowSize()
 {
-    const int desiredHeight = getCardsBottomY() + 456;
+    const int desiredHeight = getCardsBottomY() + 512;
     if (getWidth() != kWidth || getHeight() != desiredHeight)
         setSize (kWidth, desiredHeight);
 }
@@ -595,14 +611,18 @@ void ZeroBiasAudioProcessorEditor::syncMonitorButtonsFromParams()
     for (int i = 0; i < 4; ++i)
         speakerButtons[static_cast<size_t> (i)].setToggleState (speakerMode == i, juce::dontSendNotification);
     
-    const bool anyFilterActive = (bandSolo != 0 || stereoMode != 0 || speakerMode != 0);
+    const int streamMode  = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::streamMode)->load());
+    for (int i = 0; i < 4; ++i)
+        streamButtons[static_cast<size_t> (i)].setToggleState (streamMode == i, juce::dontSendNotification);
+
+    const bool anyFilterActive = (bandSolo != 0 || stereoMode != 0 || speakerMode != 0 || streamMode != 0);
     resetMonitorButton.setVisible (anyFilterActive);
 }
 
 void ZeroBiasAudioProcessorEditor::drawBandSoloSection (juce::Graphics& g)
 {
     const int cardsBottom = getCardsBottomY();
-    auto box = juce::Rectangle<int> (24, cardsBottom + 102, getWidth() - 48, 226);
+    auto box = juce::Rectangle<int> (24, cardsBottom + 102, getWidth() - 48, 284);
 
     g.setColour (juce::Colour (0xff131722));
     g.fillRoundedRectangle (box.toFloat(), 10.0f);
@@ -751,9 +771,45 @@ void ZeroBiasAudioProcessorEditor::drawMonitorStrip (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.35f));
     g.drawLine (corrCenterX, corrTrack.getY() - 1.5f, corrCenterX, corrTrack.getBottom() + 1.5f, 1.0f);
 
+    // Streaming Penalty Preview row
+    auto streamRow = juce::Rectangle<int> (24, cardsBottom + 328, getWidth() - 48, 56);
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.drawHorizontalLine (streamRow.getY(),
+                          static_cast<float> (streamRow.getX() + 12),
+                          static_cast<float> (streamRow.getRight() - 12));
+
+    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setColour (juce::Colour (0xff6b7280));
+    g.drawFittedText ("STREAMING PENALTY PREVIEW",
+                      juce::Rectangle<int> (streamRow.getX() + 12, streamRow.getY() + 8, 220, 14),
+                      juce::Justification::centredLeft, 1);
+
+    const int streamMode = static_cast<int> (audioProcessor.apvts.getRawParameterValue (ParamIDs::streamMode)->load());
+    const float penaltyDb = isBlindMode ? 0.0f : audioProcessor.getStreamPenaltyDb();
+
+    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.0f, juce::Font::bold));
+    if (isBlindMode || streamMode == 0)
+    {
+        g.setColour (juce::Colour (0xff64748b));
+        g.drawFittedText (isBlindMode ? "MASKED" : "BYPASSED",
+                          juce::Rectangle<int> (streamRow.getRight() - 180, streamRow.getY() + 26, 168, 24),
+                          juce::Justification::centredRight, 1);
+    }
+    else
+    {
+        const bool hasPenalty = (penaltyDb <= -0.1f);
+        g.setColour (hasPenalty ? juce::Colour (0xfff59e0b) : juce::Colour (0xff22c55e));
+        const juce::String penStr = hasPenalty
+            ? ("PENALTY  " + juce::String (penaltyDb, 1) + " dB")
+            : "0.0 dB  (NO PENALTY)";
+        g.drawFittedText (penStr,
+                          juce::Rectangle<int> (streamRow.getRight() - 190, streamRow.getY() + 26, 178, 24),
+                          juce::Justification::centredRight, 1);
+    }
+
     // Reference Trim label & live dB readout in toggle row
     const float trimDb = audioProcessor.apvts.getRawParameterValue (ParamIDs::refTrim)->load();
-    auto trimArea = juce::Rectangle<int> (174, cardsBottom + 340, 272, 24);
+    auto trimArea = juce::Rectangle<int> (174, cardsBottom + 396, 272, 24);
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (juce::Colour (0xff9aa3b2));
     g.drawFittedText ("REF TRIM", trimArea.removeFromLeft (60), juce::Justification::centredRight, 1);
@@ -894,14 +950,21 @@ void ZeroBiasAudioProcessorEditor::resized()
     const int spkW = 73;
     for (int i = 0; i < 4; ++i)
         speakerButtons[static_cast<size_t> (i)].setBounds (splitX + 12 + i * (spkW + 6), pillY, spkW, pillH);
+    
+    // 2b. Streaming Penalty Preview pills
+    auto streamBox = juce::Rectangle<int> (24, cardsBottom + 328, getWidth() - 48, 56);
+    const int streamW = 76;
+    for (int i = 0; i < 4; ++i)
+        streamButtons[static_cast<size_t> (i)].setBounds (streamBox.getX() + 12 + i * (streamW + 6),
+                                                          streamBox.getY() + 24, streamW, 26);
 
     // 3. Bottom Toggles, Ref Trim & A/B Switch
-    auto toggleRow = juce::Rectangle<int> (24, cardsBottom + 340, getWidth() - 48, 24);
+    auto toggleRow = juce::Rectangle<int> (24, cardsBottom + 396, getWidth() - 48, 24);
     autoMatchToggle.setBounds (toggleRow.removeFromLeft (140));
     dawSyncToggle.setBounds (toggleRow.removeFromRight (136));
-    refTrimSlider.setBounds (240, cardsBottom + 340, 144, 24);
+    refTrimSlider.setBounds (240, cardsBottom + 396, 144, 24);
 
-    abButton.setBounds (24, cardsBottom + 378, getWidth() - 48, 56);
+    abButton.setBounds (24, cardsBottom + 434, getWidth() - 48, 56);
 
     if (settingsModal != nullptr)
         settingsModal->setBounds (getLocalBounds());

@@ -78,6 +78,7 @@ public:
     void setLoopRegion (float startNorm, float endNorm, bool recomputeMetrics = true);
     void recomputeSlotMetrics (int slotIndex);
     bool isMixClipping() const { return mixClippedAtomic.load(); }
+    float getStreamPenaltyDb() const { return streamPenaltyDbAtomic.load(); }
 
     UserSettings& getUserSettings() { return userSettings; }
     const UserSettings& getUserSettings() const { return userSettings; }
@@ -144,6 +145,10 @@ private:
     HintTracker hintTracker;
     double fallbackPlayTimeSec = 0.0;
     int lastHintTrackVersion = -1;
+
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> streamGain;
+    std::atomic<float> streamPenaltyDbAtomic { 0.0f };
+    double lastTransportTimeSec = -1.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };
