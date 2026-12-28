@@ -347,7 +347,7 @@ std::vector<HintTracker::TimelineHint> HintTracker::buildTimelineHints() const
 
     scanFlag (kClip, false, "CLIP",
               [] (const AtomicBucket& b) { return b.maxPeakDb.load (std::memory_order_relaxed); },
-              [] (float v) { return "Master peak hit " + juce::String (v, 1) + " dBFS - pull back limiter ceiling or gain."; });
+              [] (float v) { return "Master True Peak hit " + juce::String (v, 1) + " dBTP - pull back limiter ceiling or gain."; });
 
     scanFlag (kPhase, true, "PHASE",
               [] (const AtomicBucket& b) { return b.minPhase.load (std::memory_order_relaxed); },

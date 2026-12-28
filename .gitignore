@@ -6,7 +6,7 @@ build-release
 *.dmg
 *.pkg
 
-guide.md
+*.md
 
 .DS_Store
 .vscode/

@@ -558,8 +558,8 @@ void ZeroBiasAudioProcessorEditor::drawTelemetryCard (juce::Graphics& g)
 
     g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 10.0f, juce::Font::bold));
     g.setColour (isClipping ? juce::Colour (0xfff43f5e) : juce::Colour (0xff94a3b8));
-    const juce::String peakStr = (mixPeakDb <= -65.0f) ? "PK --"
-                                 : (isClipping ? "CLIP" : "PK " + juce::String (mixPeakDb, 1));
+    const juce::String peakStr = (mixPeakDb <= -65.0f) ? "TP --"
+                                 : (isClipping ? "CLIP" : "TP " + juce::String (mixPeakDb, 1));
     g.drawFittedText (peakStr, col1Header, juce::Justification::bottomRight, 1);
 
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));

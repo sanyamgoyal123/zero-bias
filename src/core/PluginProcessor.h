@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/ABSwitcher.h"
 #include "dsp/LufsMeter.h"
+#include "dsp/TruePeakMeter.h"
 #include "dsp/MonitorProcessor.h"
 #include "analysis/ReferenceLoader.h"
 #include "analysis/HintTracker.h"
@@ -122,6 +123,8 @@ private:
     std::atomic<float> refLufsAtomic { -70.0f };
     std::atomic<float> appliedMatchDbAtomic { 0.0f };
     float lastValidMatchDb = 0.0f;
+
+    TruePeakMeter truePeakMeter;
 
     std::array<std::atomic<float>, kNumSlots> playheadProgressAtomics {};
     std::atomic<float> seekRequestAtomic { -1.0f };

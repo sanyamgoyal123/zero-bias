@@ -41,6 +41,7 @@ target_sources(ZeroBias PRIVATE
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
     src/dsp/MonitorProcessor.cpp
+    src/dsp/TruePeakMeter.cpp
     src/analysis/ReferenceLoader.cpp
     src/analysis/HintTracker.cpp
 )
@@ -74,6 +75,7 @@ add_executable(ZeroBiasTests
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
     src/dsp/MonitorProcessor.cpp
+    src/dsp/TruePeakMeter.cpp
     src/analysis/HintTracker.cpp
 )
 

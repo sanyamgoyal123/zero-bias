@@ -48,6 +48,7 @@ void ZeroBiasAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     streamGain.reset (sampleRate, 0.030); // 30ms click-free streaming penalty ramp
     streamGain.setCurrentAndTargetValue (1.0f);
     mixLufsMeter.prepare (sampleRate);
+    truePeakMeter.prepare (sampleRate, samplesPerBlock);
     monitorProcessor.prepare (sampleRate, samplesPerBlock);
 
     abSwitcher.setCrossfadeMs (sampleRate, userSettings.getAbCrossfadeMs());
@@ -183,7 +184,7 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         lastTransportTimeSec = dawTimeSec;
 
     // 1. Check if DAW is sending audio (> -60 dBFS)
-    const float blockPeak = buffer.getMagnitude (0, buffer.getNumSamples());
+    const float blockPeak = truePeakMeter.processBlock (buffer);
     smoothedMixPeakLinear = std::max (blockPeak, smoothedMixPeakLinear * 0.96f);
     mixPeakDbAtomic.store (juce::Decibels::gainToDecibels (smoothedMixPeakLinear, -70.0f));
 

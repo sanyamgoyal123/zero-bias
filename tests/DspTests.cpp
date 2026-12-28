@@ -7,6 +7,7 @@
 #include "dsp/LufsMeter.h"
 #include "dsp/ABSwitcher.h"
 #include "dsp/MonitorProcessor.h"
+#include "dsp/TruePeakMeter.h"
 #include "core/ParameterIDs.h"
 #include "analysis/HintTracker.h"
 
@@ -264,4 +265,29 @@ TEST_CASE ("HintTracker separates timeline CLIP/PHASE from session tonal balance
     tracker.clearTonalHints();
     REQUIRE (tracker.buildTonalHints (120.0f, 500.0f, 4000.0f, 3.0f).empty());
     REQUIRE (tracker.buildTimelineHints().size() == 1);
+}
+
+TEST_CASE ("TruePeakMeter catches inter-sample peaks above sample peak", "[truepeak]")
+{
+    constexpr double sr = 48000.0;
+    TruePeakMeter tp;
+    tp.prepare (sr, 512);
+
+    // fs/4 sine shifted by 45 deg: samples are +/-0.7071 (-3.01 dBFS), true continuous peak is 1.0 (0.0 dBTP)
+    const int numSamples = 2048;
+    juce::AudioBuffer<float> buf (2, numSamples);
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float s = static_cast<float> (std::sin (juce::MathConstants<double>::halfPi * i
+                                                      + juce::MathConstants<double>::pi * 0.25));
+        buf.setSample (0, i, s);
+        buf.setSample (1, i, s);
+    }
+
+    const float samplePeak = buf.getMagnitude (0, numSamples);
+    const float truePeak   = tp.processBlock (buf);
+
+    REQUIRE_THAT (samplePeak, Catch::Matchers::WithinAbs (0.7071, 0.01));
+    REQUIRE (truePeak > 0.95f);
+    REQUIRE (std::isfinite (truePeak));
 }
