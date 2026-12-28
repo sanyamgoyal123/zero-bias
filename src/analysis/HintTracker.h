@@ -7,7 +7,7 @@
 
 class HintTracker {
 	public:
-	static constexpr int kMaxSeconds = 600; // 10-minute timeline
+	static constexpr int kMaxSeconds = 3600; // 60-minute timeline
 
 	enum IssueFlag : uint32_t {
 		kNone = 0,

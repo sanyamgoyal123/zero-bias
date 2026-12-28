@@ -1,5 +1,6 @@
 #include "dsp/LufsMeter.h"
 #include <cmath>
+#include <vector>
 
 void LufsMeter::KWeightChannel::prepare(double sampleRate) {
 	const double sr = (sampleRate > 0.0) ? sampleRate : 44100.0;
@@ -66,7 +67,7 @@ float LufsMeter::processBlock(const juce::AudioBuffer<float>& buffer) {
 	else
 		currentLufs = -70.0f;
 
-	return juce::jlimit(-70.0f, 0.0f, currentLufs);
+	return juce::jlimit(-70.0f, 24.0f, currentLufs);
 }
 
 float LufsMeter::measureIntegratedLufs(const juce::AudioBuffer<float>& buffer,
@@ -87,10 +88,11 @@ float LufsMeter::measureIntegratedLufs(const juce::AudioBuffer<float>& buffer,
 	for (auto& f : filters)
 		f.prepare(sampleRate);
 
-	// Measure in 400ms blocks and ignore silent blocks (< -70 LUFS)
+	// ITU-R BS.1770-4: 400ms blocks, Pass 1 absolute gate (-70 LUFS)
 	const int blockSize = juce::jmax(1, static_cast<int>(sampleRate * 0.4));
-	double gatedEnergySum = 0.0;
-	int validBlocks = 0;
+	std::vector<double> blockEnergies;
+	blockEnergies.reserve(static_cast<size_t>((end - begin) / blockSize + 1));
+	double pass1EnergySum = 0.0;
 
 	for (int start = begin; start < end; start += blockSize) {
 		const int len = juce::jmin(blockSize, end - start);
@@ -110,15 +112,32 @@ float LufsMeter::measureIntegratedLufs(const juce::AudioBuffer<float>& buffer,
 									 : -100.0;
 
 		if (blockLufs > -70.0) {
-			gatedEnergySum += meanSquare;
-			++validBlocks;
+			blockEnergies.push_back(meanSquare);
+			pass1EnergySum += meanSquare;
 		}
 	}
 
-	if (validBlocks == 0)
+	if (blockEnergies.empty())
 		return -70.0f;
 
-	const double avgEnergy = gatedEnergySum / static_cast<double>(validBlocks);
-	const float lufs = static_cast<float>(-0.691 + 10.0 * std::log10(avgEnergy));
-	return juce::jlimit(-70.0f, 0.0f, lufs);
+	// Pass 2: relative gate at -10 LU below Pass 1 ungated average
+	const double pass1Avg = pass1EnergySum / static_cast<double>(blockEnergies.size());
+	const double pass1Lufs = -0.691 + 10.0 * std::log10(pass1Avg);
+	const double relGateLufs = pass1Lufs - 10.0;
+
+	double pass2EnergySum = 0.0;
+	int pass2Blocks = 0;
+	for (double ms : blockEnergies) {
+		const double lufs = -0.691 + 10.0 * std::log10(ms);
+		if (lufs >= relGateLufs) {
+			pass2EnergySum += ms;
+			++pass2Blocks;
+		}
+	}
+
+	const double finalAvg = (pass2Blocks > 0)
+								? (pass2EnergySum / static_cast<double>(pass2Blocks))
+								: pass1Avg;
+	const float lufs = static_cast<float>(-0.691 + 10.0 * std::log10(finalAvg));
+	return juce::jlimit(-70.0f, 24.0f, lufs);
 }

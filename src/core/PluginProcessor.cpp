@@ -43,12 +43,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ZeroBiasAudioProcessor::crea
 }
 
 void ZeroBiasAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
-	juce::ignoreUnused(samplesPerBlock);
 	const double prevRate = currentSampleRate.exchange(sampleRate);
 	abSwitcher.prepare(sampleRate);
 	streamGain.reset(sampleRate, 0.030); // 30ms click-free streaming penalty ramp
 	streamGain.setCurrentAndTargetValue(1.0f);
 	mixLufsMeter.prepare(sampleRate);
+	mixBodyLufs = -70.0f;
 	truePeakMeter.prepare(sampleRate, samplesPerBlock);
 	monitorProcessor.prepare(sampleRate, samplesPerBlock);
 
@@ -164,6 +164,7 @@ void ZeroBiasAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
 	if (transportJumped) {
 		mixLufsMeter.reset();
+		mixBodyLufs = -70.0f;
 		mixLufsAtomic.store(-70.0f);
 		streamPenaltyDbAtomic.store(0.0f);
 	}
@@ -171,20 +172,24 @@ void ZeroBiasAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 	if (dawTimeSec >= 0.0)
 		lastTransportTimeSec = dawTimeSec;
 
-	// 1. Check if DAW is sending audio (> -60 dBFS)
+	// 1. Check if DAW is sending audio (> -70 dBFS) with buffer-independent 250ms peak decay
+	const double sr = currentSampleRate.load();
 	const float blockPeak = truePeakMeter.processBlock(buffer);
-	smoothedMixPeakLinear = std::max(blockPeak, smoothedMixPeakLinear * 0.96f);
+	const float peakDecay = (sr > 0.0)
+								? static_cast<float>(std::exp(-static_cast<double>(buffer.getNumSamples()) / (sr * 0.25)))
+								: 0.96f;
+	smoothedMixPeakLinear = std::max(blockPeak, smoothedMixPeakLinear * peakDecay);
 	mixPeakDbAtomic.store(juce::Decibels::gainToDecibels(smoothedMixPeakLinear, -70.0f));
 
 	const float clipLinear = juce::Decibels::decibelsToGain(userSettings.getClipCeilingDb());
 	if (blockPeak >= clipLinear)
-		clipHoldSamples = static_cast<int>(currentSampleRate.load() * static_cast<double>(userSettings.getClipHoldSec()));
+		clipHoldSamples = static_cast<int>(sr * static_cast<double>(userSettings.getClipHoldSec()));
 	else
 		clipHoldSamples = juce::jmax(0, clipHoldSamples - buffer.getNumSamples());
 
 	mixClippedAtomic.store(clipHoldSamples > 0);
 
-	const bool isMixActive = (blockPeak > 0.001f);
+	const bool isMixActive = (blockPeak > 0.000316f); // -70 dBFS
 	const bool shouldMeasureMix = isMixActive && (!hasHostPlayhead || isDawPlaying);
 
 	float liveMixLufs = mixLufsAtomic.load();
@@ -192,6 +197,16 @@ void ZeroBiasAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 		liveMixLufs = mixLufsMeter.processBlock(buffer);
 		mixLufsAtomic.store(liveMixLufs);
 		monitorProcessor.analyzeMixBlock(buffer, lastMixBandDb);
+
+		if (liveMixLufs > -68.0f) {
+			if (mixBodyLufs <= -68.0f || liveMixLufs >= mixBodyLufs) {
+				mixBodyLufs = liveMixLufs;
+			} else if (sr > 0.0) {
+				// Slow 1 dB/sec release: ignores short breakdowns/fade-outs, adapts to quiet sections
+				const float blockSec = static_cast<float>(buffer.getNumSamples() / sr);
+				mixBodyLufs = std::max(liveMixLufs, mixBodyLufs - 1.0f * blockSec);
+			}
+		}
 	}
 
 	// 2. Safely access active reference slot
@@ -204,11 +219,12 @@ void ZeroBiasAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 	const float refLufs = hasRef ? slot.activeLufs : -70.0f;
 	refLufsAtomic.store(refLufs);
 
-	// 3. Update Auto-Match offset while mix is active, or immediately when switching slots
+	// 3. Update Auto-Match offset using a -10 LU relative gate (works for any genre/volume)
 	const bool slotChanged = (slotIdx != lastProcessedSlot);
 	lastProcessedSlot = slotIdx;
 
-	if (hasRef && (shouldMeasureMix || slotChanged) && liveMixLufs > -35.0f && refLufs > -55.0f)
+	const bool aboveRelativeGate = (liveMixLufs > -68.0f && liveMixLufs >= mixBodyLufs - 10.0f);
+	if (hasRef && (shouldMeasureMix || slotChanged) && aboveRelativeGate && refLufs > -68.0f)
 		lastValidMatchDb = juce::jlimit(-24.0f, 12.0f, liveMixLufs - refLufs);
 	else if (!hasRef)
 		lastValidMatchDb = 0.0f;
@@ -281,7 +297,6 @@ void ZeroBiasAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 		if (!hasHostPlayhead && isMixActive) {
 			hintPlaying = true;
 			hintTimeSec = fallbackPlayTimeSec;
-			const double sr = currentSampleRate.load();
 			if (sr > 0.0)
 				fallbackPlayTimeSec += static_cast<double>(buffer.getNumSamples()) / sr;
 		}

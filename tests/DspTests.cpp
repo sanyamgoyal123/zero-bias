@@ -287,3 +287,45 @@ TEST_CASE("MonitorProcessor tonal match preview attenuates hot bands smoothly", 
 	REQUIRE(tailPeak < 0.30f);
 	REQUIRE(tailPeak > 0.18f);
 }
+
+TEST_CASE("LufsMeter integrated relative gate ignores quiet intro and supports > 0 LUFS", "[lufs]") {
+	constexpr double sr = 48000.0;
+	const int twoSec = static_cast<int>(sr * 2.0);
+	juce::AudioBuffer<float> buf(2, twoSec * 2);
+
+	// 2s quiet intro (~-30 dB) + 2s loud drop (~-6 dB): relative gate should exclude the quiet intro
+	auto quiet = makeStereoSine(sr, 1000.0, 0.03f, twoSec);
+	auto loud = makeStereoSine(sr, 1000.0, 0.5f, twoSec);
+	for (int ch = 0; ch < 2; ++ch) {
+		buf.copyFrom(ch, 0, quiet, ch, 0, twoSec);
+		buf.copyFrom(ch, twoSec, loud, ch, 0, twoSec);
+	}
+
+	const float combinedLufs = LufsMeter::measureIntegratedLufs(buf, sr);
+	const float loudOnlyLufs = LufsMeter::measureIntegratedLufs(loud, sr);
+	REQUIRE_THAT(combinedLufs, Catch::Matchers::WithinAbs(loudOnlyLufs, 0.5));
+
+	// Hot 32-bit float signal (+6 dB above full scale) must NOT clamp at 0.0 LUFS
+	LufsMeter hotMeter;
+	hotMeter.prepare(sr);
+	auto hotSine = makeStereoSine(sr, 1000.0, 2.0f, static_cast<int>(sr * 4.0));
+	REQUIRE(feedMeter(hotMeter, hotSine) > 4.0f);
+}
+
+TEST_CASE("HintTracker handles timestamps past 10 minutes and ignores past 60 minutes", "[hints]") {
+	HintTracker tracker;
+	std::array<float, 4> flat{0.0f, 0.0f, 0.0f, 0.0f};
+
+	// Clip at 12:30 (750s) should log at 750s, not clamp to 599s
+	tracker.recordBlock(750.2, 0.5f, -0.1f, 0.9f, -0.15f, false, flat, 3.0f);
+	tracker.flushPending();
+
+	// Clip past 60:00 (3605s) must be ignored instead of piling onto 59:59
+	tracker.recordBlock(3605.2, 1.0f, -0.1f, 0.9f, -0.15f, false, flat, 3.0f);
+	tracker.flushPending();
+
+	auto timeline = tracker.buildTimelineHints();
+	REQUIRE(timeline.size() == 1);
+	REQUIRE(timeline[0].startSec == 750);
+	REQUIRE(timeline[0].endSec == 750);
+}

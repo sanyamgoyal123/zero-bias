@@ -189,7 +189,16 @@ void HintTracker::recordBlock(double timeSec,
 	if (timeSec < 0.0)
 		return;
 
-	const int secIdx = juce::jlimit(0, kMaxSeconds - 1, static_cast<int>(std::floor(timeSec)));
+	const int secIdx = static_cast<int>(std::floor(timeSec));
+	if (secIdx >= kMaxSeconds) {
+		if (pending.sec >= 0) {
+			if (secIdx == pending.sec + 1)
+				commitPending();
+			else
+				mergePending();
+		}
+		return;
+	}
 
 	if (secIdx != pending.sec) {
 		const bool isNextSec = (pending.sec >= 0 && secIdx == pending.sec + 1);

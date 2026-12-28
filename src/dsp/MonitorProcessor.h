@@ -24,7 +24,6 @@ class MonitorProcessor {
 	void reset();
 
 	// Real-time safe: runs post-A/B on the output buffer
-	// Real-time safe: runs post-A/B on the output buffer
 	void process(juce::AudioBuffer<float>& buffer,
 		BandSolo bandSolo,
 		StereoMode stereoMode,

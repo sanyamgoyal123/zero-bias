@@ -125,6 +125,7 @@ class ZeroBiasAudioProcessor : public juce::AudioProcessor, private juce::AsyncU
 	std::atomic<float> refLufsAtomic{-70.0f};
 	std::atomic<float> appliedMatchDbAtomic{0.0f};
 	float lastValidMatchDb = 0.0f;
+	float mixBodyLufs = -70.0f;
 
 	TruePeakMeter truePeakMeter;
 
