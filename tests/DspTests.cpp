@@ -8,6 +8,7 @@
 #include "dsp/ABSwitcher.h"
 #include "dsp/MonitorProcessor.h"
 #include "core/ParameterIDs.h"
+#include "analysis/HintTracker.h"
 
 namespace
 {
@@ -228,4 +229,38 @@ TEST_CASE ("Locked Parameter and State IDs remain unchanged", "[compat]")
 
     REQUIRE (std::string_view (StateIDs::root)          == "ZeroBiasState");
     REQUIRE (std::string_view (StateIDs::schemaVersion) == "schemaVersion");
+}
+TEST_CASE ("HintTracker separates timeline CLIP/PHASE from session tonal balance", "[hints]")
+{
+    HintTracker tracker;
+    std::array<float, 4> flat   { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4> hotSub { 5.0f, 0.0f, 0.0f, 0.0f };
+
+    // 1. Timeline CLIP across 10..12 with negative ceiling (-2.0 dB): -0.4 dBFS is worst
+    tracker.recordBlock (10.2, -1.5f, -2.0f, 0.9f, -0.15f, true, hotSub, 3.0f);
+    tracker.recordBlock (11.2, -0.4f, -2.0f, 0.9f, -0.15f, true, hotSub, 3.0f);
+    tracker.recordBlock (12.2, -1.2f, -2.0f, 0.9f, -0.15f, true, hotSub, 3.0f);
+    tracker.flushPending();
+
+    auto timeline = tracker.buildTimelineHints();
+    REQUIRE (timeline.size() == 1);
+    REQUIRE (timeline[0].flag == HintTracker::kClip);
+    REQUIRE (timeline[0].startSec == 10);
+    REQUIRE (timeline[0].endSec == 12);
+    REQUIRE_THAT (timeline[0].worstValue, Catch::Matchers::WithinAbs (-0.4, 0.01));
+
+    // 2. Pausing mid-second on 11 must NOT split 10-12
+    tracker.recordBlock (11.1, -6.0f, -2.0f, 0.9f, -0.15f, true, flat, 3.0f);
+    tracker.flushPending();
+    REQUIRE (tracker.buildTimelineHints().size() == 1);
+
+    // 3. Session tonal hint should report SUB +
+    auto tonal = tracker.buildTonalHints (120.0f, 500.0f, 4000.0f, 3.0f);
+    REQUIRE (tonal.size() == 1);
+    REQUIRE (tonal[0].badge == "SUB +");
+
+    // 4. Clearing tonal hints (e.g., on ref/loop switch) preserves CLIP timeline
+    tracker.clearTonalHints();
+    REQUIRE (tracker.buildTonalHints (120.0f, 500.0f, 4000.0f, 3.0f).empty());
+    REQUIRE (tracker.buildTimelineHints().size() == 1);
 }

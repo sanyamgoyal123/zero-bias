@@ -255,8 +255,69 @@ void ZeroBiasAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const auto speakerMode = static_cast<MonitorProcessor::SpeakerMode> (
         static_cast<int> (apvts.getRawParameterValue (ParamIDs::speakerMode)->load()));
     
-    phaseCorrelationAtomic.store (monitorProcessor.analyzePhaseCorrelation (buffer));
+    const float phaseCorr = monitorProcessor.analyzePhaseCorrelation (buffer);
+    phaseCorrelationAtomic.store (phaseCorr);
 
+    const int curTrackVer = getTrackVersion();
+    if (curTrackVer != lastHintTrackVersion)
+    {
+        lastHintTrackVersion = curTrackVer;
+        hintTracker.clearTonalHints();
+    }
+
+    if (! listenToB)
+    {
+        double timeSec = -1.0;
+        bool isDawPlaying = false;
+
+        if (auto* ph = getPlayHead())
+        {
+            if (auto pos = ph->getPosition())
+            {
+                isDawPlaying = pos->getIsPlaying();
+                if (auto t = pos->getTimeInSeconds())
+                    timeSec = *t;
+            }
+        }
+        else if (isMixActive)
+        {
+            isDawPlaying = true;
+            timeSec = fallbackPlayTimeSec;
+            const double sr = currentSampleRate.load();
+            if (sr > 0.0)
+                fallbackPlayTimeSec += static_cast<double> (buffer.getNumSamples()) / sr;
+        }
+
+        if (isDawPlaying && timeSec >= 0.0)
+        {
+            const float blockPeakDb = isMixActive ? juce::Decibels::gainToDecibels (blockPeak, -70.0f) : -70.0f;
+            const float effectivePhase = isMixActive ? phaseCorr : 1.0f;
+            std::array<float, 4> currentDeltas {
+                bandDeltaDbAtomics[0].load(),
+                bandDeltaDbAtomics[1].load(),
+                bandDeltaDbAtomics[2].load(),
+                bandDeltaDbAtomics[3].load()
+            };
+
+            hintTracker.recordBlock (timeSec,
+                                     blockPeakDb,
+                                     userSettings.getClipCeilingDb(),
+                                     effectivePhase,
+                                     userSettings.getPhaseWarnThreshold(),
+                                     hasRef && isMixActive,
+                                     currentDeltas,
+                                     userSettings.getHintBandDeadbandDb());
+        }
+        else
+        {
+            hintTracker.flushPending();
+        }
+    }
+    else
+    {
+        hintTracker.flushPending();
+    }
+    
     monitorProcessor.process (buffer, bandSolo, stereoMode, speakerMode);
 
     if (hasRef && refBuf->getNumSamples() > 0)
@@ -452,6 +513,7 @@ void ZeroBiasAudioProcessor::clearLoopRegion() {
     }
     loopStartNormAtomic.store (0.0f);
     loopEndNormAtomic.store (0.0f);
+    hintTracker.clearTonalHints();
 }
 
 void ZeroBiasAudioProcessor::recomputeSlotMetrics (int slotIndex) {
@@ -499,7 +561,10 @@ void ZeroBiasAudioProcessor::recomputeSlotMetrics (int slotIndex) {
             slot.activeLufs = newLufs;
             slot.activeBandRelativeDb = newBands;
             if (slotIndex == activeSlotAtomic.load())
+            {
                 refLufsAtomic.store (newLufs);
+                hintTracker.clearTonalHints();
+            }
         }
     }
 }

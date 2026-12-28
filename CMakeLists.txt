@@ -37,10 +37,12 @@ target_sources(ZeroBias PRIVATE
     src/core/UserSettings.cpp
     src/ui/PluginEditor.cpp
     src/ui/SettingsModal.cpp
+    src/ui/HintsOverlay.cpp
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
     src/dsp/MonitorProcessor.cpp
     src/analysis/ReferenceLoader.cpp
+    src/analysis/HintTracker.cpp
 )
 
 target_compile_definitions(ZeroBias PUBLIC
@@ -72,6 +74,7 @@ add_executable(ZeroBiasTests
     src/dsp/ABSwitcher.cpp
     src/dsp/LufsMeter.cpp
     src/dsp/MonitorProcessor.cpp
+    src/analysis/HintTracker.cpp
 )
 
 target_include_directories(ZeroBiasTests PRIVATE src)

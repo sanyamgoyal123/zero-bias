@@ -215,6 +215,32 @@ public:
             return;
         }
 
+        if (button.getComponentID() == "hints_btn")
+        {
+            const bool hasIssues = button.getToggleState();
+            if (hasIssues)
+            {
+                auto bg = isDown ? juce::Colour (0xfff59e0b).withAlpha (0.34f)
+                                 : (isHighlighted ? juce::Colour (0xfff59e0b).withAlpha (0.26f)
+                                                  : juce::Colour (0xfff59e0b).withAlpha (0.16f));
+                g.setColour (bg);
+                g.fillRoundedRectangle (bounds, 6.0f);
+                g.setColour (juce::Colour (0xfff59e0b).withAlpha (0.85f));
+                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+            }
+            else
+            {
+                auto bg = isDown ? juce::Colour (0xff2a3346)
+                                 : (isHighlighted ? juce::Colour (0xff202738) : juce::Colour (0xff151924));
+                g.setColour (bg);
+                g.fillRoundedRectangle (bounds, 6.0f);
+                g.setColour (isHighlighted ? juce::Colour (0xff38bdf8).withAlpha (0.85f)
+                                           : juce::Colours::white.withAlpha (0.14f));
+                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+            }
+            return;
+        }
+
         if (button.getComponentID() == "reset_mon_btn")
         {
             auto bg = isDown ? juce::Colour (0xfff59e0b).withAlpha (0.35f)
@@ -302,6 +328,17 @@ public:
             g.setColour (isOn ? juce::Colours::white
                               : (button.isEnabled() ? (isHighlighted ? juce::Colours::white : juce::Colour (0xffcbd5e1))
                                                     : juce::Colour (0xff475569)));
+            g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
+                              juce::Justification::centred, 1);
+            return;
+        }
+
+        if (button.getComponentID() == "hints_btn")
+        {
+            const bool hasIssues = button.getToggleState();
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.setColour (hasIssues ? juce::Colour (0xfffbbf24)
+                                   : (isHighlighted ? juce::Colours::white : juce::Colour (0xffcbd5e1)));
             g.drawFittedText (button.getButtonText(), button.getLocalBounds(),
                               juce::Justification::centred, 1);
             return;

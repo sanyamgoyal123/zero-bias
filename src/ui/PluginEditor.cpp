@@ -30,6 +30,11 @@ ZeroBiasAudioProcessorEditor::ZeroBiasAudioProcessorEditor (ZeroBiasAudioProcess
 {
     setLookAndFeel (&customLookAndFeel);
 
+    hintsButton.setComponentID ("hints_btn");
+    hintsButton.setTooltip ("View timestamped mix support hints");
+    hintsButton.onClick = [this] { openHintsOverlay(); };
+    addAndMakeVisible (hintsButton);
+
     blindButton.setComponentID ("blind_btn");
     blindButton.setTooltip ("Hide visuals and randomize A/B into neutral X/Y");
     blindButton.onClick = [this] { toggleBlindMode(); };
@@ -213,6 +218,30 @@ void ZeroBiasAudioProcessorEditor::openSettingsModal()
     settingsModal->toFront (true);
 }
 
+void ZeroBiasAudioProcessorEditor::openHintsOverlay()
+{
+    if (hintsOverlay == nullptr)
+    {
+        hintsOverlay = std::make_unique<HintsOverlay> (audioProcessor.getHintTracker(),
+                                                       audioProcessor.getUserSettings());
+        hintsOverlay->onCloseRequested = [this]
+        {
+            if (hintsOverlay != nullptr)
+                hintsOverlay->setVisible (false);
+        };
+        addAndMakeVisible (*hintsOverlay);
+    }
+
+    const int activeSlot = audioProcessor.getActiveSlot();
+    const bool hasRef    = audioProcessor.hasReferenceLoaded();
+    const bool hasLoop   = hasRef && (audioProcessor.getLoopEndNorm (activeSlot) > audioProcessor.getLoopStartNorm (activeSlot) + 0.005f);
+    hintsOverlay->setReferenceContext (hasRef, audioProcessor.getLoadedFileName (activeSlot), hasLoop);
+    hintsOverlay->refresh();
+    hintsOverlay->setBounds (getLocalBounds());
+    hintsOverlay->setVisible (true);
+    hintsOverlay->toFront (true);
+}
+
 void ZeroBiasAudioProcessorEditor::toggleBlindMode()
 {
     if (! isBlindMode)
@@ -288,7 +317,34 @@ void ZeroBiasAudioProcessorEditor::timerCallback()
 
         updateWindowSize();
         updateLabels();
+        if (hintsOverlay != nullptr && hintsOverlay->isVisible())
+        {
+            const int activeSlot = audioProcessor.getActiveSlot();
+            const bool hasRef    = audioProcessor.hasReferenceLoaded();
+            const bool hasLoop   = hasRef && (audioProcessor.getLoopEndNorm (activeSlot) > audioProcessor.getLoopStartNorm (activeSlot) + 0.005f);
+            hintsOverlay->setReferenceContext (hasRef, audioProcessor.getLoadedFileName (activeSlot), hasLoop);
+        }
     }
+
+    const int hVer = audioProcessor.getHintTracker().getVersion();
+    if (hVer != lastHintVersion)
+    {
+        lastHintVersion = hVer;
+        const int issueCount = audioProcessor.getHintTracker().getActiveIssueCount (
+            audioProcessor.getUserSettings().getHintBandDeadbandDb());
+        hintsButton.setButtonText (issueCount > 0 ? ("HINTS (" + juce::String (issueCount) + ")") : "HINTS");
+        hintsButton.setToggleState (issueCount > 0, juce::dontSendNotification);
+
+        if (hintsOverlay != nullptr && hintsOverlay->isVisible())
+        {
+            const int activeSlot = audioProcessor.getActiveSlot();
+            const bool hasRef    = audioProcessor.hasReferenceLoaded();
+            const bool hasLoop   = hasRef && (audioProcessor.getLoopEndNorm (activeSlot) > audioProcessor.getLoopStartNorm (activeSlot) + 0.005f);
+            hintsOverlay->setReferenceContext (hasRef, audioProcessor.getLoadedFileName (activeSlot), hasLoop);
+            hintsOverlay->refresh();
+        }
+    }
+    
     syncMonitorButtonsFromParams();
     repaint();
 }
@@ -331,7 +387,7 @@ void ZeroBiasAudioProcessorEditor::drawHeader (juce::Graphics& g)
 
     if (revealBannerText.isNotEmpty())
     {
-        auto banner = juce::Rectangle<float> (174.0f, 16.0f, 304.0f, 24.0f);
+        auto banner = juce::Rectangle<float> (170.0f, 16.0f, 232.0f, 24.0f);
         g.setColour (juce::Colour (0xff4f46e5).withAlpha (0.22f));
         g.fillRoundedRectangle (banner, 6.0f);
         g.setColour (juce::Colour (0xff818cf8).withAlpha (0.85f));
@@ -672,7 +728,7 @@ void ZeroBiasAudioProcessorEditor::drawMonitorStrip (juce::Graphics& g)
                       juce::Justification::centredLeft, 1);
 
     // Phase Correlation bar (-1.0 to +1.0)
-    const float corr = audioProcessor.getPhaseCorrelation();
+    const float corr = isBlindMode ? 0.0f : audioProcessor.getPhaseCorrelation();
     const float corrNorm = juce::jlimit (0.0f, 1.0f, (corr + 1.0f) * 0.5f);
     auto corrTrack = juce::Rectangle<float> (static_cast<float> (box.getX() + 132),
                                              static_cast<float> (box.getY() + 14), 92.0f, 6.0f);
@@ -778,6 +834,7 @@ void ZeroBiasAudioProcessorEditor::resized()
     addSlotButton.setBounds (getWidth() - 52, 15, 28, 26);
     settingsButton.setBounds (getWidth() - 86, 15, 28, 26);
     blindButton.setBounds (getWidth() - 126, 15, 68, 26);
+    hintsButton.setBounds (getWidth() - 212, 15, 80, 26);
 
     const int vis = audioProcessor.getVisibleSlots();
     for (int i = 0; i < ZeroBiasAudioProcessor::kNumSlots; ++i)
@@ -848,6 +905,9 @@ void ZeroBiasAudioProcessorEditor::resized()
 
     if (settingsModal != nullptr)
         settingsModal->setBounds (getLocalBounds());
+    
+    if (hintsOverlay != nullptr)
+        hintsOverlay->setBounds (getLocalBounds());
 }
 
 void ZeroBiasAudioProcessorEditor::updateLabels()
@@ -859,6 +919,7 @@ void ZeroBiasAudioProcessorEditor::updateLabels()
     const bool isB = abButton.getToggleState();
 
     addSlotButton.setVisible (! isBlindMode && vis < ZeroBiasAudioProcessor::kNumSlots);
+    hintsButton.setVisible (! isBlindMode);
     blindButton.setEnabled (activeHasTrack || isBlindMode);
     abButton.setEnabled (activeHasTrack);
 

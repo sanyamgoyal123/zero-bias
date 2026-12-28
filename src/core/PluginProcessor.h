@@ -1,9 +1,10 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/ABSwitcher.h"
-#include "analysis/ReferenceLoader.h"
 #include "dsp/LufsMeter.h"
 #include "dsp/MonitorProcessor.h"
+#include "analysis/ReferenceLoader.h"
+#include "analysis/HintTracker.h"
 #include "core/UserSettings.h"
 
 #include <array>
@@ -80,6 +81,9 @@ public:
 
     UserSettings& getUserSettings() { return userSettings; }
     const UserSettings& getUserSettings() const { return userSettings; }
+
+    HintTracker& getHintTracker() { return hintTracker; }
+    const HintTracker& getHintTracker() const { return hintTracker; }
     void recomputeAllSlotMetrics();
 
     juce::AudioProcessorValueTreeState apvts;
@@ -136,6 +140,10 @@ private:
 
     UserSettings userSettings;
     int lastSettingsVersion = -1;
+
+    HintTracker hintTracker;
+    double fallbackPlayTimeSec = 0.0;
+    int lastHintTrackVersion = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZeroBiasAudioProcessor)
 };

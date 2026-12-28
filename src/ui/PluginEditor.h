@@ -2,6 +2,7 @@
 #include "core/PluginProcessor.h"
 #include "ui/ZeroBiasLookAndFeel.h"
 #include "ui/SettingsModal.h"
+#include "ui/HintsOverlay.h"
 
 #include <array>
 #include <memory>
@@ -47,6 +48,7 @@ private:
     void drawBandSoloSection (juce::Graphics& g);
     void drawMonitorStrip (juce::Graphics& g);
     void syncMonitorButtonsFromParams();
+    void openHintsOverlay();
 
     juce::Rectangle<int> getSlotBounds (int slotIndex) const;
     int getSlotHeight (int slotIndex) const;
@@ -58,6 +60,7 @@ private:
     ZeroBiasLookAndFeel customLookAndFeel;
 
     juce::TextButton blindButton { "BLIND" };
+    juce::TextButton hintsButton { "HINTS" };
     juce::TextButton settingsButton;
     juce::TextButton addSlotButton;
     juce::TextButton abButton;
@@ -79,8 +82,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dawSyncAttachment;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<SettingsModal> settingsModal;
+    std::unique_ptr<HintsOverlay> hintsOverlay;
 
     int lastTrackVersion = -1;
+    int lastHintVersion = -1;
     int hoveredDropSlot = -1;
     int dragSlotIndex = -1;
     int dragStartX = 0;
